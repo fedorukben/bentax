@@ -33,14 +33,7 @@ class TaxApp:
         self._build_body()
         self._validate_taxpayer_info()
         self._refresh_list()
-        self.root.bind("<KeyPress-a>", self._handle_add_shortcut)
-        self.root.bind("<KeyPress-A>", self._handle_add_shortcut)
-        self.root.bind("<KeyPress-e>", self._handle_edit_shortcut)
-        self.root.bind("<KeyPress-E>", self._handle_edit_shortcut)
-        self.root.bind("<KeyPress-s>", self._handle_save_shortcut)
-        self.root.bind("<KeyPress-S>", self._handle_save_shortcut)
-        self.root.bind("<KeyPress-p>", self._handle_print_shortcut)
-        self.root.bind("<KeyPress-P>", self._handle_print_shortcut)
+        self._bind_shortcuts()
         self._show_welcome_dialog()
 
     def _build_menu(self) -> None:
@@ -53,6 +46,17 @@ class TaxApp:
         file_menu.add_command(label="Exit", command=self.root.quit)
         menu_bar.add_cascade(label="File", menu=file_menu)
         self.root.config(menu=menu_bar)
+
+    def _bind_shortcuts(self) -> None:
+        bindings = (
+            ("a", self._handle_add_shortcut),
+            ("e", self._handle_edit_shortcut),
+            ("s", self._handle_save_shortcut),
+            ("p", self._handle_print_shortcut),
+        )
+        for key, handler in bindings:
+            for variant in (key.lower(), key.upper()):
+                self.root.bind(f"<KeyPress-{variant}>", handler)
 
     def _load_last_file_path(self) -> str:
         config_path = self._get_config_path()
@@ -374,6 +378,8 @@ class TaxApp:
                 self.t4_list.insert(tk.END, f"T2202 - {institution}")
             elif doc_type == "T1":
                 self.t4_list.insert(tk.END, "T1 - Tax Return")
+            elif doc_type == "T1M":
+                self.t4_list.insert(tk.END, "T1-M: Moving Expenses Deduction")
             elif doc_type == "CHARITY":
                 charity = record.get("charity_name", "Unknown Charity")
                 self.t4_list.insert(tk.END, f"Charitable Donation - {charity}")
@@ -384,6 +390,8 @@ class TaxApp:
                 self.t4_list.insert(tk.END, "T1032")
             elif doc_type == "RC62":
                 self.t4_list.insert(tk.END, "RC62")
+            elif doc_type == "T1M":
+                self.t4_list.insert(tk.END, "T1-M: Moving Expenses Deduction")
             elif doc_type == "T4E":
                 payer = record.get("payer_name", "Unknown Payer")
                 self.t4_list.insert(tk.END, f"T4E - {payer}")
@@ -492,6 +500,15 @@ class TaxApp:
             close_dialog()
             self._open_t1_dialog()
 
+        def open_t1m() -> None:
+            if any(record.get("doc_type") == "T1M" for record in self.t4_records):
+                messagebox.showinfo(
+                    "T1-M Already Exists", "Only one T1-M slip can be added."
+                )
+                return
+            close_dialog()
+            self._open_t1m_dialog()
+
         def open_charity() -> None:
             close_dialog()
             self._open_charity_dialog()
@@ -533,6 +550,7 @@ class TaxApp:
 
         slip_options = [
             ("T1: Income Tax and Benefit Return", open_t1),
+            ("T1-M: Moving Expenses Deduction", open_t1m),
             ("RC62: Universal Child Care Benefit Statement", open_rc62),
             ("Schedule 3", open_schedule3),
             ("T3", open_t3),
@@ -555,6 +573,12 @@ class TaxApp:
                 (label, handler)
                 for label, handler in slip_options
                 if not label.startswith("T1:")
+            ]
+        if any(record.get("doc_type") == "T1M" for record in self.t4_records):
+            slip_options = [
+                (label, handler)
+                for label, handler in slip_options
+                if not label.startswith("T1-M:")
             ]
 
         def refresh_list(query: str = "") -> None:
@@ -1636,15 +1660,36 @@ class TaxApp:
         for widget in (canvas, lines_frame):
             bind_scroll(widget)
 
+        def _coerce_float(value: object) -> float | None:
+            value = value or 0.0
+            if isinstance(value, str):
+                value = value.replace(",", "")
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
         def sum_t4_value(key: str) -> float:
             total = 0.0
             for record in self.t4_records:
                 if record.get("doc_type", "T4") != "T4":
                     continue
-                try:
-                    total = total + float(record.get(key, 0.0) or 0.0)
-                except (TypeError, ValueError):
+                value = _coerce_float(record.get(key, 0.0))
+                if value is None:
                     continue
+                total = total + value
+            return total
+
+        def sum_t4_box(box_number: str) -> float:
+            total = 0.0
+            for record in self.t4_records:
+                if record.get("doc_type", "T4") != "T4":
+                    continue
+                box_key = f"box_{box_number}"
+                value = _coerce_float(record.get(box_key, 0.0))
+                if value is None:
+                    continue
+                total = total + value
             return total
 
         def sum_t4aoas_value(key: str) -> float:
@@ -1652,10 +1697,22 @@ class TaxApp:
             for record in self.t4_records:
                 if record.get("doc_type") != "T4AOAS":
                     continue
-                try:
-                    total = total + float(record.get(key, 0.0) or 0.0)
-                except (TypeError, ValueError):
+                value = _coerce_float(record.get(key, 0.0))
+                if value is None:
                     continue
+                total = total + value
+            return total
+
+        def sum_rc62_box(box_number: str) -> float:
+            total = 0.0
+            for record in self.t4_records:
+                if record.get("doc_type") != "RC62":
+                    continue
+                box_key = f"box_{box_number}"
+                value = _coerce_float(record.get(box_key, 0.0))
+                if value is None:
+                    continue
+                total = total + value
             return total
 
         def sum_t4ap_box(box_number: str) -> float:
@@ -1671,10 +1728,10 @@ class TaxApp:
                         continue
                     if str(box.get("box", "")).strip() != box_number:
                         continue
-                    try:
-                        total = total + float(box.get("amount", 0.0) or 0.0)
-                    except (TypeError, ValueError):
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
                         continue
+                    total = total + amount
             return total
 
         def sum_t4a_box(box_number: str) -> float:
@@ -1690,10 +1747,10 @@ class TaxApp:
                         continue
                     if str(box.get("box", "")).strip() != box_number:
                         continue
-                    try:
-                        total = total + float(box.get("amount", 0.0) or 0.0)
-                    except (TypeError, ValueError):
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
                         continue
+                    total = total + amount
             return total
 
         def sum_t4e_value(key: str) -> float:
@@ -1701,10 +1758,10 @@ class TaxApp:
             for record in self.t4_records:
                 if record.get("doc_type") != "T4E":
                     continue
-                try:
-                    total = total + float(record.get(key, 0.0) or 0.0)
-                except (TypeError, ValueError):
+                value = _coerce_float(record.get(key, 0.0))
+                if value is None:
                     continue
+                total = total + value
             return total
 
         def sum_t5_box(box_number: str) -> float:
@@ -1720,10 +1777,69 @@ class TaxApp:
                         continue
                     if str(box.get("box", "")).strip() != box_number:
                         continue
-                    try:
-                        total = total + float(box.get("amount", 0.0) or 0.0)
-                    except (TypeError, ValueError):
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
                         continue
+                    total = total + amount
+            return total
+
+        def sum_t4rsp_boxes() -> float:
+            total = 0.0
+            box_numbers = ["16", "18", "20", "22", "26", "28"]
+            for record in self.t4_records:
+                if record.get("doc_type") != "T4RSP":
+                    continue
+                boxes = record.get("boxes")
+                if not isinstance(boxes, list):
+                    continue
+                for box in boxes:
+                    if not isinstance(box, dict):
+                        continue
+                    box_number = str(box.get("box", "")).strip()
+                    if box_number not in box_numbers:
+                        continue
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
+                        continue
+                    total = total + amount
+            return total
+
+        def sum_t4fhsa_box(box_number: str) -> float:
+            total = 0.0
+            for record in self.t4_records:
+                if record.get("doc_type") != "T4FHSA":
+                    continue
+                boxes = record.get("boxes")
+                if not isinstance(boxes, list):
+                    continue
+                for box in boxes:
+                    if not isinstance(box, dict):
+                        continue
+                    if str(box.get("box", "")).strip() != box_number:
+                        continue
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
+                        continue
+                    total = total + amount
+            return total
+
+        def sum_t5007_box(box_number: str) -> float:
+            total = 0.0
+            for record in self.t4_records:
+                if record.get("doc_type") != "T5007":
+                    continue
+                boxes = record.get("boxes")
+                if not isinstance(boxes, list):
+                    continue
+                for box in boxes:
+                    if not isinstance(box, dict):
+                        continue
+                    if str(box.get("box", "")).strip() != box_number:
+                        continue
+                    amount = _coerce_float(box.get("amount", 0.0))
+                    if amount is None:
+                        continue
+                    total = total + amount
             return total
 
         line_defs = [
@@ -1760,7 +1876,7 @@ class TaxApp:
                 "Universal child care benefit (UCCB)",
                 "line_11700",
                 "conditional_manual",
-                "REQ: RC62",
+                "",
             ),
             (
                 "11701",
@@ -1848,6 +1964,328 @@ class TaxApp:
                 "conditional_manual",
                 "REQ: Schedule 3",
             ),
+            (
+                "",
+                "Line 12700 minus line 12701",
+                "line_12700_minus_12701",
+                "auto",
+                "",
+            ),
+            (
+                "",
+                "Support payments received (See Guide P102)",
+                None,
+                "text",
+                "",
+            ),
+            (
+                "12799",
+                "   Total",
+                "line_12799",
+                "manual",
+                "",
+            ),
+            (
+                "12800",
+                "   Taxable amount",
+                "line_12800",
+                "conditional_manual",
+                "",
+            ),
+            (
+                "12900",
+                "Registered retirement savings plan (RRSP) income",
+                "line_12900",
+                "auto",
+                "",
+            ),
+            (
+                "12905",
+                "Taxable first home savings account (FHSA) income",
+                "line_12905",
+                "auto",
+                "",
+            ),
+            (
+                "12906",
+                "Taxable FHSA income - other",
+                "line_12906",
+                "auto",
+                "",
+            ),
+            (
+                "13000",
+                "Other income",
+                "line_13000",
+                "manual",
+                "",
+            ),
+            (
+                "13010",
+                "Taxable scholarships, fellowships, bursaries, and artists' project grants",
+                "line_13010",
+                "auto",
+                "",
+            ),
+            (
+                "",
+                "Add lines 1 to 13 and lines 16 to 22",
+                "line_total_income",
+                "auto",
+                "",
+            ),
+            (
+                "",
+                "Net self-employment income",
+                "line_net_self_employment",
+                "manual",
+                "",
+            ),
+            (
+                "",
+                "Line 23 plus line 29",
+                "line_23_plus_29",
+                "auto",
+                "",
+            ),
+            (
+                "14400",
+                "Workers' compensation benefits",
+                "line_14400",
+                "auto",
+                "",
+            ),
+            (
+                "14500",
+                "Social assistance payments",
+                "line_14500",
+                "auto",
+                "",
+            ),
+            (
+                "14600",
+                "Net federal supplements paid",
+                "line_14600",
+                "auto",
+                "",
+            ),
+            (
+                "14700",
+                "Add lines 31 to 33",
+                "line_14700",
+                "auto",
+                "",
+            ),
+            (
+                "15000",
+                "Total income",
+                "line_15000",
+                "auto",
+                "",
+            ),
+            (
+                "20600",
+                "Pension adjustment",
+                "line_20600",
+                "auto",
+                "",
+            ),
+            (
+                "20700",
+                "Registered pension plan (RPP) deduction",
+                "line_20700",
+                "auto",
+                "",
+            ),
+            (
+                "20800",
+                "RRSP deduction",
+                "line_20800",
+                "conditional_manual",
+                "REQ: Schedule 7",
+            ),
+            (
+                "20805",
+                "FHSA deduction",
+                "line_20805",
+                "conditional_manual",
+                "REQ: Schedule 15",
+            ),
+            (
+                "20810",
+                "Pooled registered pension plan employer contributions",
+                "line_20810",
+                "manual",
+                "",
+            ),
+            (
+                "21000",
+                "Deduction for elected split-pension amount",
+                "line_21000",
+                "conditional_manual",
+                "REQ: T1032",
+            ),
+            (
+                "21200",
+                "Annual union, professional, or like dues",
+                "line_21200",
+                "auto",
+                "",
+            ),
+            (
+                "21300",
+                "Universal child care benefit (UCCB) repayment",
+                "line_21300",
+                "auto",
+                "",
+            ),
+            (
+                "21400",
+                "Child care expenses",
+                "line_21400",
+                "conditional_manual",
+                "REQ: T778",
+            ),
+            (
+                "21500",
+                "Disability supports deduction",
+                "line_21500",
+                "conditional_manual",
+                "REQ: T929",
+            ),
+            (
+                "",
+                "Business investment loss",
+                None,
+                "text",
+                "",
+            ),
+            (
+                "21698",
+                "   Gross Period 1",
+                "line_21698",
+                "manual",
+                "",
+            ),
+            (
+                "21699",
+                "   Gross Period 2",
+                "line_21699",
+                "manual",
+                "",
+            ),
+            (
+                "21700",
+                "   Allowable business investment loss deduction",
+                "line_21700",
+                "manual",
+                "",
+            ),
+            (
+                "21900",
+                "Moving expenses",
+                "line_21900",
+                "conditional_manual",
+                "REQ: T1-M",
+            ),
+            (
+                "",
+                "Support payments made",
+                None,
+                "text",
+                "",
+            ),
+            (
+                "21999",
+                "   Total",
+                "line_21999",
+                "manual",
+                "",
+            ),
+            (
+                "22000",
+                "   Allowable deduction",
+                "line_22000",
+                "conditional_manual",
+                "",
+            ),
+            (
+                "22100",
+                "Carrying charges, interest expenses and other expenses",
+                "line_22100",
+                "manual",
+                "",
+            ),
+            (
+                "22200",
+                "Deduction for CPP or QPP contributions on self-employment income and other earnings",
+                "line_22200",
+                "conditional_manual",
+                "REQ: Schedule 8",
+            ),
+            (
+                "22215",
+                "Deduction for CPP or QPP enhanced contributions on employment income",
+                "line_22215",
+                "conditional_manual",
+                "REQ: Schedule 8",
+            ),
+            (
+                "22400",
+                "Exploration and development expenses",
+                "line_22400",
+                "conditional_manual",
+                "REQ: T1229",
+            ),
+            (
+                "22900",
+                "Other employment expenses",
+                "line_22900",
+                "manual",
+                "",
+            ),
+            (
+                "23100",
+                "Clergy residence deduction",
+                "line_23100",
+                "conditional_manual",
+                "REQ: T1223",
+            ),
+            (
+                "23200",
+                "Other deductions",
+                "line_23200",
+                "manual",
+                "",
+            ),
+            (
+                "23300",
+                "Add lines 37 to 54",
+                "line_23300",
+                "auto",
+                "",
+            ),
+            (
+                "23400",
+                "Net income before adjustments",
+                "line_23400",
+                "auto",
+                "",
+            ),
+            (
+                "23500",
+                "Social benefit repayment",
+                "line_23500",
+                "conditional_manual",
+                "",
+            ),
+            (
+                "23600",
+                "Net income",
+                "line_23600",
+                "auto",
+                "",
+            ),
         ]
 
         entries: dict[str, tk.Entry] = {}
@@ -1857,6 +2295,30 @@ class TaxApp:
         has_rc62 = any(record.get("doc_type") == "RC62" for record in self.t4_records)
         has_schedule3 = any(
             record.get("doc_type") == "SCHED3" for record in self.t4_records
+        )
+        has_schedule7 = any(
+            record.get("doc_type") == "SCHED7" for record in self.t4_records
+        )
+        has_schedule15 = any(
+            record.get("doc_type") == "SCHED15" for record in self.t4_records
+        )
+        has_t778 = any(
+            record.get("doc_type") == "T778" for record in self.t4_records
+        )
+        has_t929 = any(
+            record.get("doc_type") == "T929" for record in self.t4_records
+        )
+        has_t1m = any(
+            record.get("doc_type") == "T1M" for record in self.t4_records
+        )
+        has_schedule8 = any(
+            record.get("doc_type") == "SCHED8" for record in self.t4_records
+        )
+        has_t1229 = any(
+            record.get("doc_type") == "T1229" for record in self.t4_records
+        )
+        has_t1223 = any(
+            record.get("doc_type") == "T1223" for record in self.t4_records
         )
 
         def is_number(value: str) -> bool:
@@ -1941,6 +2403,202 @@ class TaxApp:
 
         set_auto_value("line_10100", sum_t4_value("employment_income"))
 
+        def update_12700_minus_12701() -> None:
+            try:
+                amount_12700 = float(entries["line_12700"].get() or 0.0)
+            except (TypeError, ValueError):
+                amount_12700 = 0.0
+            try:
+                amount_12701 = float(entries["line_12701"].get() or 0.0)
+            except (TypeError, ValueError):
+                amount_12701 = 0.0
+            result = amount_12700 - amount_12701
+            set_auto_value("line_12700_minus_12701", result)
+
+        def update_total_income() -> None:
+            line_keys = [
+                "line_10100", "line_10400", "line_11300", "line_11400", "line_11500",
+                "line_11600", "line_11700", "line_11900", "line_12000", "line_12100",
+                "line_12200", "line_12500", "line_12600", "line_12800", "line_12900",
+                "line_12905", "line_12906", "line_13000", "line_13010"
+            ]
+            total = 0.0
+            for key in line_keys:
+                if key not in entries:
+                    continue
+                try:
+                    value_str = entries[key].get() or "0"
+                    # Remove commas and convert to float
+                    value_str = value_str.replace(",", "")
+                    value = float(value_str)
+                    total += value
+                except (TypeError, ValueError):
+                    continue
+            set_auto_value("line_total_income", total)
+
+        def update_line_23_plus_29() -> None:
+            try:
+                value_str = entries["line_net_self_employment"].get() or "0"
+                value_str = value_str.replace(",", "")
+                net_self_employment = float(value_str)
+            except (TypeError, ValueError):
+                net_self_employment = 0.0
+            try:
+                value_str = entries["line_total_income"].get() or "0"
+                value_str = value_str.replace(",", "")
+                total_income = float(value_str)
+            except (TypeError, ValueError):
+                total_income = 0.0
+            result = net_self_employment + total_income
+            set_auto_value("line_23_plus_29", result)
+
+        def update_line_14700() -> None:
+            try:
+                value_str = entries["line_14400"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14400 = float(value_str)
+            except (TypeError, ValueError):
+                line_14400 = 0.0
+            try:
+                value_str = entries["line_14500"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14500 = float(value_str)
+            except (TypeError, ValueError):
+                line_14500 = 0.0
+            try:
+                value_str = entries["line_14600"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14600 = float(value_str)
+            except (TypeError, ValueError):
+                line_14600 = 0.0
+            result = line_14400 + line_14500 + line_14600
+            set_auto_value("line_14700", result)
+
+        def update_line_15000() -> None:
+            try:
+                value_str = entries["line_14700"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14700 = float(value_str)
+            except (TypeError, ValueError):
+                line_14700 = 0.0
+            try:
+                value_str = entries["line_23_plus_29"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_23_plus_29 = float(value_str)
+            except (TypeError, ValueError):
+                line_23_plus_29 = 0.0
+            result = line_14700 + line_23_plus_29
+            set_auto_value("line_15000", result)
+
+        def get_t1m_line_29() -> float:
+            for record in self.t4_records:
+                if record.get("doc_type") == "T1M":
+                    return float(record.get("line_29", 0.0) or 0.0)
+            return 0.0
+
+        def update_line_21900() -> None:
+            if has_t1m:
+                value = get_t1m_line_29()
+                set_auto_value("line_21900", value)
+            else:
+                set_auto_value("line_21900", 0.0)
+
+        def update_line_22000_state() -> None:
+            try:
+                amount_21999 = float(entries["line_21999"].get() or 0.0)
+            except (TypeError, ValueError):
+                amount_21999 = 0.0
+            set_manual_zero_if_disabled("line_22000", amount_21999 != 0.0)
+
+        def update_line_23300() -> None:
+            line_keys = ["line_20700", "line_20800", "line_20805", "line_21000", "line_21200", "line_21300",
+                        "line_21400", "line_21500", "line_21700", "line_21900", "line_22000", "line_22100",
+                        "line_22200", "line_22215", "line_22400", "line_22900", "line_23100", "line_23200"]
+            total = 0.0
+            for key in line_keys:
+                try:
+                    value_str = entries[key].get() or "0"
+                    value_str = value_str.replace(",", "")
+                    total = total + float(value_str)
+                except (TypeError, ValueError):
+                    continue
+            set_auto_value("line_23300", total)
+
+        def update_line_23400() -> None:
+            try:
+                value_str = entries["line_15000"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_15000 = float(value_str)
+            except (TypeError, ValueError):
+                line_15000 = 0.0
+            try:
+                value_str = entries["line_23300"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_23300 = float(value_str)
+            except (TypeError, ValueError):
+                line_23300 = 0.0
+            result = line_15000 - line_23300
+            if result < 0:
+                # Show negative in brackets (e.g., (100.00))
+                entry = entries["line_23400"]
+                entry.config(state="normal")
+                entry.delete(0, tk.END)
+                entry.insert(0, f"({abs(result):,.2f})")
+                entry.config(state="readonly")
+            else:
+                set_auto_value("line_23400", result)
+
+        def update_line_23500_state() -> None:
+            try:
+                value_str = entries["line_11900"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_11900 = float(value_str)
+            except (TypeError, ValueError):
+                line_11900 = 0.0
+            try:
+                value_str = entries["line_11300"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_11300 = float(value_str)
+            except (TypeError, ValueError):
+                line_11300 = 0.0
+            try:
+                value_str = entries["line_14600"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14600 = float(value_str)
+            except (TypeError, ValueError):
+                line_14600 = 0.0
+            try:
+                value_str = entries["line_23400"].get() or "0"
+                # Remove brackets if present
+                value_str = value_str.replace("(", "").replace(")", "").replace(",", "")
+                line_23400 = float(value_str)
+            except (TypeError, ValueError):
+                line_23400 = 0.0
+            
+            # Condition A: 11900 is nonzero and 23400 is more than 79000
+            condition_a = line_11900 != 0.0 and line_23400 > 79000
+            # Condition B: (11300 is nonzero or 14600 is nonzero) and 23400 is more than 90997
+            condition_b = (line_11300 != 0.0 or line_14600 != 0.0) and line_23400 > 90997
+            
+            set_manual_zero_if_disabled("line_23500", condition_a or condition_b)
+
+        def update_line_23600() -> None:
+            try:
+                value_str = entries["line_23400"].get() or "0"
+                # Remove brackets if present
+                value_str = value_str.replace("(", "").replace(")", "").replace(",", "")
+                line_23400 = float(value_str)
+            except (TypeError, ValueError):
+                line_23400 = 0.0
+            try:
+                value_str = entries["line_23500"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_23500 = float(value_str)
+            except (TypeError, ValueError):
+                line_23500 = 0.0
+            result = max(0.0, line_23400 - line_23500)
+            set_auto_value("line_23600", result)
+
         if is_edit:
             existing = self.t4_records[index]
             manual_10105 = existing.get("line_10105", "")
@@ -1958,6 +2616,28 @@ class TaxApp:
             manual_12600 = existing.get("line_12600", "")
             manual_12700 = existing.get("line_12700", "")
             manual_12701 = existing.get("line_12701", "")
+            manual_12799 = existing.get("line_12799", "")
+            manual_12800 = existing.get("line_12800", "")
+            manual_13000 = existing.get("line_13000", "")
+            manual_net_self_employment = existing.get("line_net_self_employment", "")
+            manual_20810 = existing.get("line_20810", "")
+            manual_21000 = existing.get("line_21000", "")
+            manual_21400 = existing.get("line_21400", "")
+            manual_21500 = existing.get("line_21500", "")
+            manual_21698 = existing.get("line_21698", "")
+            manual_21699 = existing.get("line_21699", "")
+            manual_21700 = existing.get("line_21700", "")
+            manual_21900 = existing.get("line_21900", "")
+            manual_21999 = existing.get("line_21999", "")
+            manual_22000 = existing.get("line_22000", "")
+            manual_22100 = existing.get("line_22100", "")
+            manual_22200 = existing.get("line_22200", "")
+            manual_22215 = existing.get("line_22215", "")
+            manual_22400 = existing.get("line_22400", "")
+            manual_22900 = existing.get("line_22900", "")
+            manual_23100 = existing.get("line_23100", "")
+            manual_23200 = existing.get("line_23200", "")
+            manual_23500 = existing.get("line_23500", "")
             if manual_10105 != "":
                 try:
                     entries["line_10105"].insert(0, f"{float(manual_10105):.2f}")
@@ -2033,50 +2713,202 @@ class TaxApp:
                     entries["line_12701"].insert(0, f"{float(manual_12701):.2f}")
                 except (TypeError, ValueError):
                     entries["line_12701"].insert(0, str(manual_12701))
-            set_auto_value("line_10120", sum_t4_value("commissions"))
-            set_auto_value("line_11300", sum_t4aoas_value("box_42"))
-            set_auto_value("line_11400", sum_t4ap_box("20"))
-            set_auto_value("line_11410", sum_t4ap_box("16"))
-            set_auto_value("line_11900", sum_t4e_value("box_14"))
-            set_auto_value("line_12100", sum_t5_box("13"))
-            set_auto_value("line_12500", sum_t4a_box("131"))
-            set_conditional_manual_state("line_11600", has_t1032)
-            set_conditional_manual_state("line_11700", has_rc62)
-            set_manual_zero_if_disabled("line_11701", float(entries["line_11700"].get() or 0) != 0)
-            set_manual_zero_if_disabled("line_12600", float(entries["line_12599"].get() or 0) != 0)
-            set_conditional_manual_state("line_12700", has_schedule3)
-            set_conditional_manual_state("line_12701", has_schedule3)
-        else:
-            row_frames["line_10120"].grid_remove()
-            row_frames["line_10130"].grid_remove()
-            row_frames["line_10400"].grid_remove()
-            row_frames["line_11300"].grid_remove()
-            row_frames["line_11400"].grid_remove()
-            row_frames["line_11410"].grid_remove()
-            row_frames["line_11500"].grid_remove()
-            row_frames["line_11600"].grid_remove()
-            row_frames["line_11700"].grid_remove()
-            row_frames["line_11701"].grid_remove()
-            row_frames["line_11900"].grid_remove()
-            row_frames["line_11905"].grid_remove()
-            row_frames["line_12000"].grid_remove()
-            row_frames["line_12010"].grid_remove()
-            row_frames["line_12100"].grid_remove()
-            row_frames["line_12200"].grid_remove()
-            row_frames["line_12500"].grid_remove()
-            row_frames["line_12599"].grid_remove()
-            row_frames["line_12600"].grid_remove()
-            row_frames["line_12700"].grid_remove()
-            row_frames["line_12701"].grid_remove()
-
-        def validate_manual(key: str) -> bool:
-            value = entries[key].get()
-            if is_number(value):
-                errors[key].config(text="")
-                return True
-            errors[key].config(text="Enter a number")
-            return False
-
+            if manual_12799 != "":
+                try:
+                    entries["line_12799"].insert(0, f"{float(manual_12799):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_12799"].insert(0, str(manual_12799))
+            if manual_12800 != "":
+                try:
+                    entries["line_12800"].insert(0, f"{float(manual_12800):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_12800"].insert(0, str(manual_12800))
+            if manual_13000 != "":
+                try:
+                    entries["line_13000"].insert(0, f"{float(manual_13000):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_13000"].insert(0, str(manual_13000))
+            if manual_net_self_employment != "":
+                try:
+                    entries["line_net_self_employment"].insert(0, f"{float(manual_net_self_employment):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_net_self_employment"].insert(0, str(manual_net_self_employment))
+            if manual_20810 != "":
+                try:
+                    entries["line_20810"].insert(0, f"{float(manual_20810):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_20810"].insert(0, str(manual_20810))
+            if manual_21000 != "":
+                try:
+                    entries["line_21000"].insert(0, f"{float(manual_21000):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21000"].insert(0, str(manual_21000))
+            if manual_21400 != "":
+                try:
+                    entries["line_21400"].insert(0, f"{float(manual_21400):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21400"].insert(0, str(manual_21400))
+            if manual_21500 != "":
+                try:
+                    entries["line_21500"].insert(0, f"{float(manual_21500):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21500"].insert(0, str(manual_21500))
+            if manual_21698 != "":
+                try:
+                    entries["line_21698"].insert(0, f"{float(manual_21698):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21698"].insert(0, str(manual_21698))
+            if manual_21699 != "":
+                try:
+                    entries["line_21699"].insert(0, f"{float(manual_21699):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21699"].insert(0, str(manual_21699))
+            if manual_21700 != "":
+                try:
+                    entries["line_21700"].insert(0, f"{float(manual_21700):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21700"].insert(0, str(manual_21700))
+            if manual_21900 != "":
+                try:
+                    entries["line_21900"].insert(0, f"{float(manual_21900):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21900"].insert(0, str(manual_21900))
+            if manual_21999 != "":
+                try:
+                    entries["line_21999"].insert(0, f"{float(manual_21999):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_21999"].insert(0, str(manual_21999))
+            if manual_22000 != "":
+                try:
+                    entries["line_22000"].insert(0, f"{float(manual_22000):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22000"].insert(0, str(manual_22000))
+            if manual_22100 != "":
+                try:
+                    entries["line_22100"].insert(0, f"{float(manual_22100):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22100"].insert(0, str(manual_22100))
+            if manual_22200 != "":
+                try:
+                    entries["line_22200"].insert(0, f"{float(manual_22200):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22200"].insert(0, str(manual_22200))
+            if manual_22215 != "":
+                try:
+                    entries["line_22215"].insert(0, f"{float(manual_22215):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22215"].insert(0, str(manual_22215))
+            if manual_22400 != "":
+                try:
+                    entries["line_22400"].insert(0, f"{float(manual_22400):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22400"].insert(0, str(manual_22400))
+            if manual_22900 != "":
+                try:
+                    entries["line_22900"].insert(0, f"{float(manual_22900):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_22900"].insert(0, str(manual_22900))
+            if manual_23100 != "":
+                try:
+                    entries["line_23100"].insert(0, f"{float(manual_23100):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_23100"].insert(0, str(manual_23100))
+            if manual_23200 != "":
+                try:
+                    entries["line_23200"].insert(0, f"{float(manual_23200):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_23200"].insert(0, str(manual_23200))
+            if manual_23500 != "":
+                try:
+                    entries["line_23500"].insert(0, f"{float(manual_23500):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_23500"].insert(0, str(manual_23500))
+            if manual_24901 != "":
+                try:
+                    entries["line_24901"].insert(0, f"{float(manual_24901):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_24901"].insert(0, str(manual_24901))
+            if manual_25000 != "":
+                try:
+                    entries["line_25000"].insert(0, f"{float(manual_25000):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25000"].insert(0, str(manual_25000))
+            if manual_25100 != "":
+                try:
+                    entries["line_25100"].insert(0, f"{float(manual_25100):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25100"].insert(0, str(manual_25100))
+            if manual_25200 != "":
+                try:
+                    entries["line_25200"].insert(0, f"{float(manual_25200):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25200"].insert(0, str(manual_25200))
+            if manual_25300 != "":
+                try:
+                    entries["line_25300"].insert(0, f"{float(manual_25300):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25300"].insert(0, str(manual_25300))
+            if manual_25395 != "":
+                try:
+                    entries["line_25395"].insert(0, f"{float(manual_25395):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25395"].insert(0, str(manual_25395))
+            if manual_25400 != "":
+                try:
+                    entries["line_25400"].insert(0, f"{float(manual_25400):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25400"].insert(0, str(manual_25400))
+            if manual_25500 != "":
+                try:
+                    entries["line_25500"].insert(0, f"{float(manual_25500):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25500"].insert(0, str(manual_25500))
+            if manual_25600 != "":
+                try:
+                    entries["line_25600"].insert(0, f"{float(manual_25600):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25600"].insert(0, str(manual_25600))
+            if manual_25999 != "":
+                try:
+                    entries["line_25999"].insert(0, f"{float(manual_25999):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_25999"].insert(0, str(manual_25999))
+            if manual_30000 != "":
+                try:
+                    entries["line_30000"].insert(0, f"{float(manual_30000):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30000"].insert(0, str(manual_30000))
+            if manual_30100 != "":
+                try:
+                    entries["line_30100"].insert(0, f"{float(manual_30100):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30100"].insert(0, str(manual_30100))
+            if manual_30300 != "":
+                try:
+                    entries["line_30300"].insert(0, f"{float(manual_30300):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30300"].insert(0, str(manual_30300))
+            if manual_30400 != "":
+                try:
+                    entries["line_30400"].insert(0, f"{float(manual_30400):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30400"].insert(0, str(manual_30400))
+            if manual_30425 != "":
+                try:
+                    entries["line_30425"].insert(0, f"{float(manual_30425):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30425"].insert(0, str(manual_30425))
+            if manual_30450 != "":
+                try:
+                    entries["line_30450"].insert(0, f"{float(manual_30450):.2f}")
+                except (TypeError, ValueError):
+                    entries["line_30450"].insert(0, str(manual_30450))
+            if manual_30499 != "":
+                try:
+                    entries["line_30499"].insert(0, str(int(manual_30499)))
+                except (TypeError, ValueError):
+                    entries["line_30499"].insert(0, str(manual_30499))
+        
         def update_11701_state() -> None:
             try:
                 amount_11700 = float(entries["line_11700"].get() or 0.0)
@@ -2091,47 +2923,147 @@ class TaxApp:
                 amount_12599 = 0.0
             set_manual_zero_if_disabled("line_12600", amount_12599 != 0.0)
 
-        def show_followup_lines() -> None:
-            row_frames["line_10120"].grid()
-            row_frames["line_10130"].grid()
-            set_auto_value("line_10120", sum_t4_value("commissions"))
+        def update_12800_state() -> None:
+            try:
+                amount_12799 = float(entries["line_12799"].get() or 0.0)
+            except (TypeError, ValueError):
+                amount_12799 = 0.0
+            set_manual_zero_if_disabled("line_12800", amount_12799 != 0.0)
+        
+        # Initialize auto values for all lines (runs regardless of edit mode)
+        set_auto_value("line_10120", sum_t4_value("commissions"))
+        set_auto_value("line_11300", sum_t4aoas_value("box_42"))
+        set_auto_value("line_11400", sum_t4ap_box("20"))
+        set_auto_value("line_11410", sum_t4ap_box("16"))
+        set_auto_value("line_11900", sum_t4e_value("box_14"))
+        set_auto_value("line_12100", sum_t5_box("13"))
+        set_auto_value("line_12500", sum_t4a_box("131"))
+        set_auto_value("line_12900", sum_t4rsp_boxes())
+        set_auto_value("line_12905", sum_t4fhsa_box("22"))
+        set_auto_value("line_12906", sum_t4fhsa_box("24") + sum_t4fhsa_box("28"))
+        set_auto_value("line_13010", sum_t4a_box("105"))
+        set_auto_value("line_14400", sum_t5007_box("10"))
+        set_auto_value("line_14500", sum_t5007_box("11"))
+        set_auto_value("line_14600", sum_t4aoas_value("box_21"))
+        set_auto_value("line_15000", 0.0)  # Will be updated by update_line_15000()
+        set_auto_value("line_20600", sum_t4_box("52") + sum_t4a_box("34"))
+        set_auto_value("line_20700", sum_t4_box("20") + sum_t4a_box("32"))
+        set_auto_value("line_21200", sum_t4_value("union_dues"))
+        set_auto_value("line_21300", sum_rc62_box("12"))
+        set_auto_value("line_31200", 0.0)  # Will be updated by update_line_31200()
+        set_conditional_manual_state("line_11600", has_t1032)
+        set_conditional_manual_state("line_11700", has_rc62)
+        update_11701_state()
+        update_12600_state()
+        update_12800_state()
+        set_conditional_manual_state("line_12700", has_schedule3)
+        set_conditional_manual_state("line_12701", has_schedule3)
+        set_conditional_manual_state("line_20800", has_schedule7)
+        set_conditional_manual_state("line_20805", has_schedule15)
+        set_conditional_manual_state("line_21400", has_t778)
+        set_conditional_manual_state("line_21500", has_t929)
+        set_conditional_manual_state("line_21000", has_t1032)
+        set_conditional_manual_state("line_21900", has_t1m)
+        set_conditional_manual_state("line_22000", True)  # Will be updated by update_line_22000_state()
+        set_conditional_manual_state("line_22200", has_schedule8)
+        set_conditional_manual_state("line_22215", has_schedule8)
+        set_conditional_manual_state("line_22400", has_t1229)
+        set_conditional_manual_state("line_23100", has_t1223)
+        set_conditional_manual_state("line_23500", True)  # Will be updated by update_line_23500_state()
+        set_conditional_manual_state("line_25000", True)  # Will be updated by update_line_25000_state()
+        set_conditional_manual_state("line_25395", has_t2048)
+        set_conditional_manual_state("line_25400", has_t657)
+        set_conditional_manual_state("line_25500", has_t2222)
+        set_conditional_manual_state("line_25999", has_schedule3)
+        set_conditional_manual_state("line_30000", True)  # Will be updated by update_line_30000_state()
+        set_conditional_manual_state("line_30300", has_schedule5)
+        set_conditional_manual_state("line_30400", has_schedule5)
+        set_conditional_manual_state("line_30425", has_schedule5)
+        set_conditional_manual_state("line_30450", has_schedule5)
+        set_conditional_manual_state("line_30800", has_schedule8)
+        set_conditional_manual_state("line_31000", has_schedule8)
+        set_conditional_manual_state("line_31217", has_schedule13)
+        update_12700_minus_12701()
+        update_total_income()
+        update_line_23_plus_29()
+        update_line_14700()
+        update_line_15000()
+        update_line_23_plus_29()
+        update_line_21900()
+        update_line_22000_state()
+        update_line_23300()
+        update_line_23400()
+        update_line_23500_state()
+        update_line_23600()
+        update_line_24400()
+        update_line_24900()
+        update_line_25000_state()
+        update_line_25700()
+        update_line_59_minus_71()
+        update_line_26000()
+        update_line_30000_state()
+        update_line_30500()
+        update_line_82_to_88()
+        update_line_31200()
+        update_line_31260()
+        update_line_91_to_101()
+        
+        # Additional trigger bindings for auto-calculations
+        entries["line_14600"].bind("<FocusOut>", lambda _event: update_line_25000_state())
+        entries["line_14700"].bind("<FocusOut>", lambda _event: update_line_25000_state())
+        entries["line_24400"].bind("<FocusOut>", lambda _event: update_line_25700())
+        entries["line_24900"].bind("<FocusOut>", lambda _event: update_line_25700())
+        entries["line_25700"].bind("<FocusOut>", lambda _event: (update_line_59_minus_71(), update_line_26000()))
+        entries["line_23600"].bind("<FocusOut>", lambda _event: (update_line_59_minus_71(), update_line_26000(), update_line_30000_state()))
+
+        def validate_manual(key: str) -> bool:
+            value = entries[key].get()
+            if is_number(value):
+                errors[key].config(text="")
+                return True
+            errors[key].config(text="Enter a number")
+            return False
+
+        def validate_manual_int(key: str) -> bool:
+            entry = entries[key]
+            error = errors[key]
+            raw = entry.get().strip()
+            if not raw:
+                error.config(text="")
+                return True
+            try:
+                int(raw)
+                error.config(text="")
+                return True
+            except ValueError:
+                error.config(text="Enter a whole number")
+                return False
+
+        def validate_manual_max(key: str, max_value: float) -> bool:
+            entry = entries[key]
+            error = errors[key]
+            raw = entry.get().strip()
+            if not raw:
+                error.config(text="")
+                return True
+            try:
+                value = float(raw.replace(",", ""))
+                if value > max_value:
+                    entry.config(state="normal")
+                    entry.delete(0, tk.END)
+                    entry.insert(0, f"{max_value:,.2f}")
+                    entry.config(state="readonly" if key in ["line_31270", "line_31285", "line_31350"] else "normal")
+                    error.config(text=f"Max: {max_value:,.2f}")
+                    return False
+                error.config(text="")
+                return True
+            except ValueError:
+                error.config(text="Enter a number")
+                return False
 
         def on_10105_focus_out(_event: tk.Event) -> None:
             if validate_manual("line_10105"):
-                show_followup_lines()
-
-        def show_followup_lines_2() -> None:
-            row_frames["line_10400"].grid()
-            row_frames["line_11300"].grid()
-            row_frames["line_11400"].grid()
-            row_frames["line_11410"].grid()
-            row_frames["line_11500"].grid()
-            row_frames["line_11600"].grid()
-            row_frames["line_11700"].grid()
-            row_frames["line_11701"].grid()
-            row_frames["line_11900"].grid()
-            row_frames["line_11905"].grid()
-            row_frames["line_12000"].grid()
-            row_frames["line_12010"].grid()
-            row_frames["line_12100"].grid()
-            row_frames["line_12200"].grid()
-            row_frames["line_12500"].grid()
-            row_frames["line_12599"].grid()
-            row_frames["line_12600"].grid()
-            row_frames["line_12700"].grid()
-            row_frames["line_12701"].grid()
-            set_auto_value("line_11300", sum_t4aoas_value("box_42"))
-            set_auto_value("line_11400", sum_t4ap_box("20"))
-            set_auto_value("line_11410", sum_t4ap_box("16"))
-            set_auto_value("line_11900", sum_t4e_value("box_14"))
-            set_auto_value("line_12100", sum_t5_box("13"))
-            set_auto_value("line_12500", sum_t4a_box("131"))
-            set_conditional_manual_state("line_11600", has_t1032)
-            set_conditional_manual_state("line_11700", has_rc62)
-            update_11701_state()
-            update_12600_state()
-            set_conditional_manual_state("line_12700", has_schedule3)
-            set_conditional_manual_state("line_12701", has_schedule3)
+                set_auto_value("line_10120", sum_t4_value("commissions"))
 
         def on_manual_change(event: tk.Event) -> None:
             widget_key = event.widget._t1_key  # type: ignore[attr-defined]
@@ -2143,10 +3075,7 @@ class TaxApp:
 
         entries["line_10130"]._t1_key = "line_10130"  # type: ignore[attr-defined]
         entries["line_10130"].bind("<KeyRelease>", on_manual_change)
-        entries["line_10130"].bind(
-            "<FocusOut>",
-            lambda _event: validate_manual("line_10130") and show_followup_lines_2(),
-        )
+        entries["line_10130"].bind("<FocusOut>", lambda _event: validate_manual("line_10130"))
 
         entries["line_10400"]._t1_key = "line_10400"  # type: ignore[attr-defined]
         entries["line_10400"].bind("<KeyRelease>", on_manual_change)
@@ -2185,9 +3114,172 @@ class TaxApp:
 
         entries["line_12700"]._t1_key = "line_12700"  # type: ignore[attr-defined]
         entries["line_12700"].bind("<KeyRelease>", on_manual_change)
+        entries["line_12700"].bind("<FocusOut>", lambda _event: update_12700_minus_12701())
 
         entries["line_12701"]._t1_key = "line_12701"  # type: ignore[attr-defined]
         entries["line_12701"].bind("<KeyRelease>", on_manual_change)
+        entries["line_12701"].bind("<FocusOut>", lambda _event: update_12700_minus_12701())
+
+        entries["line_12799"]._t1_key = "line_12799"  # type: ignore[attr-defined]
+        entries["line_12799"].bind("<KeyRelease>", on_manual_change)
+        entries["line_12799"].bind("<FocusOut>", lambda _event: update_12800_state())
+
+        entries["line_12800"]._t1_key = "line_12800"  # type: ignore[attr-defined]
+        entries["line_12800"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_13000"]._t1_key = "line_13000"  # type: ignore[attr-defined]
+        entries["line_13000"].bind("<KeyRelease>", on_manual_change)
+        entries["line_13000"].bind("<FocusOut>", lambda _event: update_total_income())
+
+        entries["line_20800"]._t1_key = "line_20800"  # type: ignore[attr-defined]
+        entries["line_20800"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_20805"]._t1_key = "line_20805"  # type: ignore[attr-defined]
+        entries["line_20805"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_20810"]._t1_key = "line_20810"  # type: ignore[attr-defined]
+        entries["line_20810"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21000"]._t1_key = "line_21000"  # type: ignore[attr-defined]
+        entries["line_21000"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21400"]._t1_key = "line_21400"  # type: ignore[attr-defined]
+        entries["line_21400"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21500"]._t1_key = "line_21500"  # type: ignore[attr-defined]
+        entries["line_21500"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21698"]._t1_key = "line_21698"  # type: ignore[attr-defined]
+        entries["line_21698"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21699"]._t1_key = "line_21699"  # type: ignore[attr-defined]
+        entries["line_21699"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21700"]._t1_key = "line_21700"  # type: ignore[attr-defined]
+        entries["line_21700"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21900"]._t1_key = "line_21900"  # type: ignore[attr-defined]
+        entries["line_21900"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_21999"]._t1_key = "line_21999"  # type: ignore[attr-defined]
+        entries["line_21999"].bind("<KeyRelease>", on_manual_change)
+        entries["line_21999"].bind("<FocusOut>", lambda _event: (update_line_22000_state(), update_line_23300()))
+
+        entries["line_22000"]._t1_key = "line_22000"  # type: ignore[attr-defined]
+        entries["line_22000"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22000"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_22100"]._t1_key = "line_22100"  # type: ignore[attr-defined]
+        entries["line_22100"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22100"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_22200"]._t1_key = "line_22200"  # type: ignore[attr-defined]
+        entries["line_22200"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22200"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_22215"]._t1_key = "line_22215"  # type: ignore[attr-defined]
+        entries["line_22215"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22215"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_22400"]._t1_key = "line_22400"  # type: ignore[attr-defined]
+        entries["line_22400"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22400"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_22900"]._t1_key = "line_22900"  # type: ignore[attr-defined]
+        entries["line_22900"].bind("<KeyRelease>", on_manual_change)
+        entries["line_22900"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_23100"]._t1_key = "line_23100"  # type: ignore[attr-defined]
+        entries["line_23100"].bind("<KeyRelease>", on_manual_change)
+        entries["line_23100"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_23200"]._t1_key = "line_23200"  # type: ignore[attr-defined]
+        entries["line_23200"].bind("<KeyRelease>", on_manual_change)
+        entries["line_23200"].bind("<FocusOut>", lambda _event: update_line_23300())
+
+        entries["line_23500"]._t1_key = "line_23500"  # type: ignore[attr-defined]
+        entries["line_23500"].bind("<KeyRelease>", on_manual_change)
+        entries["line_23500"].bind("<FocusOut>", lambda _event: update_line_23600())
+
+        entries["line_24901"]._t1_key = "line_24901"  # type: ignore[attr-defined]
+        entries["line_24901"].bind("<KeyRelease>", on_manual_change)
+        entries["line_24901"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25000"]._t1_key = "line_25000"  # type: ignore[attr-defined]
+        entries["line_25000"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25000"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25100"]._t1_key = "line_25100"  # type: ignore[attr-defined]
+        entries["line_25100"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25100"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25200"]._t1_key = "line_25200"  # type: ignore[attr-defined]
+        entries["line_25200"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25200"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25300"]._t1_key = "line_25300"  # type: ignore[attr-defined]
+        entries["line_25300"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25300"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25395"]._t1_key = "line_25395"  # type: ignore[attr-defined]
+        entries["line_25395"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25395"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25400"]._t1_key = "line_25400"  # type: ignore[attr-defined]
+        entries["line_25400"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25400"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25500"]._t1_key = "line_25500"  # type: ignore[attr-defined]
+        entries["line_25500"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25500"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25600"]._t1_key = "line_25600"  # type: ignore[attr-defined]
+        entries["line_25600"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25600"].bind("<FocusOut>", lambda _event: update_line_25700())
+
+        entries["line_25999"]._t1_key = "line_25999"  # type: ignore[attr-defined]
+        entries["line_25999"].bind("<KeyRelease>", on_manual_change)
+        entries["line_25999"].bind("<FocusOut>", lambda _event: update_line_26000())
+
+        entries["line_30000"]._t1_key = "line_30000"  # type: ignore[attr-defined]
+        entries["line_30000"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30100"]._t1_key = "line_30100"  # type: ignore[attr-defined]
+        entries["line_30100"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30300"]._t1_key = "line_30300"  # type: ignore[attr-defined]
+        entries["line_30300"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30400"]._t1_key = "line_30400"  # type: ignore[attr-defined]
+        entries["line_30400"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30425"]._t1_key = "line_30425"  # type: ignore[attr-defined]
+        entries["line_30425"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30450"]._t1_key = "line_30450"  # type: ignore[attr-defined]
+        entries["line_30450"].bind("<KeyRelease>", on_manual_change)
+
+        entries["line_30499"]._t1_key = "line_30499"  # type: ignore[attr-defined]
+        entries["line_30499"].bind("<KeyRelease>", lambda _event: validate_manual_int("line_30499"))
+        entries["line_30499"].bind("<FocusOut>", lambda _event: update_line_30500())
+
+        entries["line_net_self_employment"]._t1_key = "line_net_self_employment"  # type: ignore[attr-defined]
+        entries["line_net_self_employment"].bind("<KeyRelease>", on_manual_change)
+        entries["line_net_self_employment"].bind("<FocusOut>", lambda _event: update_line_23_plus_29())
+
+        # Bindings for auto-calculation triggers
+        for key in ["line_20700", "line_20800", "line_20805", "line_21000", "line_21200", "line_21300",
+                   "line_21400", "line_21500", "line_21700", "line_21900"]:
+            if key in entries:
+                entries[key].bind("<FocusOut>", lambda _event, k=key: update_line_23300())
+
+        entries["line_15000"].bind("<FocusOut>", lambda _event: update_line_23400())
+        entries["line_23300"].bind("<FocusOut>", lambda _event: (update_line_23400(), update_line_23500_state(), update_line_23600()))
+        entries["line_23400"].bind("<FocusOut>", lambda _event: (update_line_23500_state(), update_line_23600()))
+        entries["line_11300"].bind("<FocusOut>", lambda _event: update_line_23500_state())
+        entries["line_11900"].bind("<FocusOut>", lambda _event: update_line_23500_state())
+        entries["line_14600"].bind("<FocusOut>", lambda _event: update_line_23500_state())
+
         btn_frame = tk.Frame(dialog, bg="light gray")
         btn_frame.pack(pady=10)
 
@@ -2258,6 +3350,119 @@ class TaxApp:
                 if not validate_manual("line_12701"):
                     messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
                     return
+            if row_frames["line_20800"].winfo_ismapped() and has_schedule7:
+                if not validate_manual("line_20800"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_20805"].winfo_ismapped() and has_schedule15:
+                if not validate_manual("line_20805"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_20810"].winfo_ismapped():
+                if not validate_manual("line_20810"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21000"].winfo_ismapped() and has_t1032:
+                if not validate_manual("line_21000"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21400"].winfo_ismapped() and has_t778:
+                if not validate_manual("line_21400"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21500"].winfo_ismapped() and has_t929:
+                if not validate_manual("line_21500"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21698"].winfo_ismapped():
+                if not validate_manual("line_21698"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21699"].winfo_ismapped():
+                if not validate_manual("line_21699"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21700"].winfo_ismapped():
+                if not validate_manual("line_21700"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21900"].winfo_ismapped() and has_t1m:
+                if not validate_manual("line_21900"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_21999"].winfo_ismapped():
+                if not validate_manual("line_21999"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_22000"].winfo_ismapped():
+                try:
+                    amount_21999 = float(entries["line_21999"].get() or 0.0)
+                except (TypeError, ValueError):
+                    amount_21999 = 0.0
+                if amount_21999 != 0.0:
+                    if not validate_manual("line_22000"):
+                        messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                        return
+            if row_frames["line_22100"].winfo_ismapped():
+                if not validate_manual("line_22100"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_22200"].winfo_ismapped() and has_schedule8:
+                if not validate_manual("line_22200"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_22215"].winfo_ismapped() and has_schedule8:
+                if not validate_manual("line_22215"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_22400"].winfo_ismapped() and has_t1229:
+                if not validate_manual("line_22400"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_22900"].winfo_ismapped():
+                if not validate_manual("line_22900"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_23100"].winfo_ismapped() and has_t1223:
+                if not validate_manual("line_23100"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_23200"].winfo_ismapped():
+                if not validate_manual("line_23200"):
+                    messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                    return
+            if row_frames["line_23500"].winfo_ismapped():
+                # Check if manual entry is required
+                try:
+                    value_str = entries["line_11900"].get() or "0"
+                    value_str = value_str.replace(",", "")
+                    line_11900 = float(value_str)
+                except (TypeError, ValueError):
+                    line_11900 = 0.0
+                try:
+                    value_str = entries["line_11300"].get() or "0"
+                    value_str = value_str.replace(",", "")
+                    line_11300 = float(value_str)
+                except (TypeError, ValueError):
+                    line_11300 = 0.0
+                try:
+                    value_str = entries["line_14600"].get() or "0"
+                    value_str = value_str.replace(",", "")
+                    line_14600 = float(value_str)
+                except (TypeError, ValueError):
+                    line_14600 = 0.0
+                try:
+                    value_str = entries["line_23400"].get() or "0"
+                    value_str = value_str.replace("(", "").replace(")", "").replace(",", "")
+                    line_23400 = float(value_str)
+                except (TypeError, ValueError):
+                    line_23400 = 0.0
+                condition_a = line_11900 != 0.0 and line_23400 > 79000
+                condition_b = (line_11300 != 0.0 or line_14600 != 0.0) and line_23400 > 90997
+                if condition_a or condition_b:
+                    if not validate_manual("line_23500"):
+                        messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                        return
 
             record = {
                 "doc_type": "T1",
@@ -2284,6 +3489,72 @@ class TaxApp:
                 "line_12600": float(entries["line_12600"].get() or 0.0),
                 "line_12700": float(entries["line_12700"].get() or 0.0),
                 "line_12701": float(entries["line_12701"].get() or 0.0),
+                "line_12700_minus_12701": float(entries["line_12700_minus_12701"].get() or 0.0),
+                "line_12799": float(entries["line_12799"].get() or 0.0),
+                "line_12800": float(entries["line_12800"].get() or 0.0),
+                "line_12900": sum_t4rsp_boxes(),
+                "line_12905": sum_t4fhsa_box("22"),
+                "line_12906": sum_t4fhsa_box("24") + sum_t4fhsa_box("28"),
+                "line_13000": float(entries["line_13000"].get() or 0.0),
+                "line_13010": sum_t4a_box("105"),
+                "line_total_income": float((entries["line_total_income"].get() or "0").replace(",", "")),
+                "line_net_self_employment": float(entries["line_net_self_employment"].get() or 0.0),
+                "line_23_plus_29": float((entries["line_23_plus_29"].get() or "0").replace(",", "")),
+                "line_14400": sum_t5007_box("10"),
+                "line_14500": sum_t5007_box("11"),
+                "line_14600": sum_t4aoas_value("box_21"),
+                "line_14700": float((entries["line_14700"].get() or "0").replace(",", "")),
+                "line_15000": float((entries["line_15000"].get() or "0").replace(",", "")),
+                "line_20600": sum_t4_box("52") + sum_t4a_box("34"),
+                "line_20700": sum_t4_box("20") + sum_t4a_box("32"),
+                "line_20800": float(entries["line_20800"].get() or 0.0),
+                "line_20805": float(entries["line_20805"].get() or 0.0),
+                "line_20810": float(entries["line_20810"].get() or 0.0),
+                "line_21000": float(entries["line_21000"].get() or 0.0),
+                "line_21200": sum_t4_value("union_dues"),
+                "line_21300": sum_rc62_box("12"),
+                "line_21400": float(entries["line_21400"].get() or 0.0),
+                "line_21500": float(entries["line_21500"].get() or 0.0),
+                "line_21698": float(entries["line_21698"].get() or 0.0),
+                "line_21699": float(entries["line_21699"].get() or 0.0),
+                "line_21700": float(entries["line_21700"].get() or 0.0),
+                "line_21900": float(entries["line_21900"].get() or 0.0),
+                "line_21999": float(entries["line_21999"].get() or 0.0),
+                "line_22000": float(entries["line_22000"].get() or 0.0),
+                "line_22100": float(entries["line_22100"].get() or 0.0),
+                "line_22200": float(entries["line_22200"].get() or 0.0),
+                "line_22215": float(entries["line_22215"].get() or 0.0),
+                "line_22400": float(entries["line_22400"].get() or 0.0),
+                "line_22900": float(entries["line_22900"].get() or 0.0),
+                "line_23100": float(entries["line_23100"].get() or 0.0),
+                "line_23200": float(entries["line_23200"].get() or 0.0),
+                "line_23300": float((entries["line_23300"].get() or "0").replace(",", "")),
+                "line_23400": float((entries["line_23400"].get() or "0").replace("(", "").replace(")", "").replace(",", "")),
+                "line_23500": float(entries["line_23500"].get() or 0.0),
+                "line_23600": float((entries["line_23600"].get() or "0").replace(",", "")),
+                "line_24400": sum_t4_box("43"),
+                "line_24900": sum_t4_box("39") + sum_t4_box("41") + sum_t4_box("91") + sum_t4_box("92"),
+                "line_24901": float(entries["line_24901"].get() or 0.0),
+                "line_25000": float(entries["line_25000"].get() or 0.0),
+                "line_25100": float(entries["line_25100"].get() or 0.0),
+                "line_25200": float(entries["line_25200"].get() or 0.0),
+                "line_25300": float(entries["line_25300"].get() or 0.0),
+                "line_25395": float(entries["line_25395"].get() or 0.0),
+                "line_25400": float(entries["line_25400"].get() or 0.0),
+                "line_25500": float(entries["line_25500"].get() or 0.0),
+                "line_25600": float(entries["line_25600"].get() or 0.0),
+                "line_25700": float((entries["line_25700"].get() or "0").replace(",", "")),
+                "line_59_minus_71": float((entries["line_59_minus_71"].get() or "0").replace("(", "").replace(")", "").replace(",", "")),
+                "line_25999": float(entries["line_25999"].get() or 0.0),
+                "line_26000": float((entries["line_26000"].get() or "0").replace(",", "")),
+                "line_30000": float((entries["line_30000"].get() or "0").replace(",", "")),
+                "line_30100": float((entries["line_30100"].get() or "0").replace(",", "")),
+                "line_30300": float((entries["line_30300"].get() or "0").replace(",", "")),
+                "line_30400": float((entries["line_30400"].get() or "0").replace(",", "")),
+                "line_30425": float((entries["line_30425"].get() or "0").replace(",", "")),
+                "line_30450": float((entries["line_30450"].get() or "0").replace(",", "")),
+                "line_30499": int(entries["line_30499"].get() or 0),
+                "line_30500": float((entries["line_30500"].get() or "0").replace(",", "")),
             }
 
             if is_edit:
@@ -2394,6 +3665,736 @@ class TaxApp:
         cancel_btn = tk.Button(btn_frame, text="Cancel", width=10, command=close_dialog)
         cancel_btn.pack(side="left", padx=6)
 
+    def _open_t1m_dialog(self, index: int | None = None) -> None:
+        dialog = tk.Toplevel(self.root)
+        is_edit = index is not None
+        dialog.title("Edit T1-M" if is_edit else "Add T1-M")
+        dialog.configure(bg="light gray")
+        dialog.resizable(False, False)
+        dialog.geometry("980x520")
+        close_dialog = self._setup_dialog(dialog)
+
+        header = tk.Label(
+            dialog,
+            text="T1-M: Moving Expenses Deduction",
+            bg="light gray",
+            fg="black",
+            font=("MS Sans Serif", 10, "bold"),
+        )
+        header.pack(anchor="w", padx=8, pady=(8, 6))
+
+        scroll_container = tk.Frame(dialog, bg="light gray")
+        scroll_container.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        canvas = tk.Canvas(
+            scroll_container, bg="light gray", highlightthickness=0, height=240
+        )
+        scrollbar = tk.Scrollbar(
+            scroll_container, orient="vertical", command=canvas.yview
+        )
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        lines_frame = tk.Frame(canvas, bg="light gray")
+        canvas.create_window((0, 0), window=lines_frame, anchor="nw")
+
+        def on_frame_configure(_event: tk.Event) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def on_canvas_configure(event: tk.Event) -> None:
+            canvas.itemconfigure("all", width=event.width)
+
+        lines_frame.bind("<Configure>", on_frame_configure)
+        canvas.bind("<Configure>", on_canvas_configure)
+
+        def on_mousewheel(event: tk.Event) -> str:
+            if event.delta:
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            return "break"
+
+        def on_mousewheel_linux(event: tk.Event) -> str:
+            direction = -1 if event.num == 4 else 1
+            canvas.yview_scroll(direction, "units")
+            return "break"
+
+        def bind_scroll(widget: tk.Widget) -> None:
+            widget.bind("<MouseWheel>", on_mousewheel)
+            widget.bind("<Button-4>", on_mousewheel_linux)
+            widget.bind("<Button-5>", on_mousewheel_linux)
+
+        for widget in (canvas, lines_frame):
+            bind_scroll(widget)
+
+        entries: dict[str, tk.Entry] = {}
+        errors: dict[str, tk.Label] = {}
+        row_frames: dict[str, tk.Frame] = {}
+
+        # Field definitions: (line_no, label, key, kind, note, indent_spaces)
+        line_defs = [
+            ("1", "Distance in kilometres between your old home and your new work location or educational institution", "line_1", "manual_int", "", 0),
+            ("2", "Distance in kilometres between your new home and your new work location or educational institution", "line_2", "manual_int", "", 0),
+            ("3", "Line 1 minus line 2", "line_3", "auto", "", 0),
+            ("", "Date of move", "date_of_move", "manual", "", 0),
+            ("", "Date you started to work, run a business or study full time at a new location", "date_started", "manual", "", 0),
+            ("4", "Transportation and storage costs for household items", "line_4", "manual", "", 0),
+            ("", "Name of mover", "name_of_mover", "manual", "", 0),
+            ("", "Travel expenses (from old home to new home)", None, "text", "", 0),
+            ("", "Number of household members in the move", "num_household_members", "manual", "", 3),
+            ("", "Method of travel", "method_of_travel", "manual", "", 3),
+            ("", "Number of kilometres", "num_kilometres", "manual", "", 3),
+            ("5", "Travel expenses", "line_5", "manual", "", 3),
+            ("", "Number of nights", "num_nights_travel", "manual", "", 3),
+            ("6", "Accommodation expenses", "line_6", "manual", "", 3),
+            ("", "Number of days", "num_days_accommodation", "manual", "", 3),
+            ("7", "Meal expenses", "line_7", "manual", "", 3),
+            ("8", "Add lines 5 to 7", "line_8", "auto", "", 3),
+            ("", "Temporary living expenses near new or old home (maximum 15 days)", None, "text", "", 0),
+            ("", "Number of nights", "num_nights_temporary", "manual", "", 3),
+            ("9", "Accommodation expenses", "line_9", "manual", "", 3),
+            ("", "Number of days", "num_days_temporary", "manual", "", 3),
+            ("10", "Meal expenses", "line_10", "manual", "", 3),
+            ("11", "Line 9 plus line 10", "line_11", "auto", "", 3),
+            ("12", "Cost of cancelling the lease for your old home", "line_12", "manual", "", 3),
+            ("13", "Incidental costs related to the move", "line_13", "manual", "", 3),
+            ("14", "Costs to maintain your old home when vacant", "line_14", "manual_max_5000", "", 3),
+            ("15", "Add lines 12 to 14", "line_15", "auto", "", 3),
+            ("", "Cost of selling old home", None, "text", "", 0),
+            ("", "Selling price", "selling_price", "manual", "", 3),
+            ("16", "Real estate commission", "line_16", "manual", "", 3),
+            ("17", "Legal or notarial fees", "line_17", "manual", "", 3),
+            ("18", "Advertising", "line_18", "manual", "", 3),
+            ("19", "Other selling costs", "line_19", "manual", "", 3),
+            ("20", "Add lines 16 to 19", "line_20", "auto", "", 3),
+            ("", "Cost of buying the new home", None, "text", "", 0),
+            ("", "Purchase price", "purchase_price", "manual", "", 3),
+            ("21", "Legal or notarial fees", "line_21", "manual", "", 3),
+            ("22", "Taxes paid for the registration or transfer of title, without GST/HST", "line_22", "manual", "", 3),
+            ("23", "Line 21 plus line 22", "line_23", "auto", "", 3),
+            ("24", "Total moving expenses", "line_24", "auto", "", 0),
+            ("25", "Enter any reimbursement or allowance that is not included in your income and that you received for moving expenses included in the amount on line 24", "line_25", "manual", "", 0),
+            ("26", "Moving expenses", "line_26", "auto", "", 0),
+            ("28", "Net eligible income", "line_28", "manual", "", 0),
+            ("29", "Allowable moving expenses", "line_29", "auto", "", 0),
+            ("30", "Your unused moving expenses available to carry forward to a future year", "line_30", "auto", "", 0),
+        ]
+
+        class ToolTip:
+            def __init__(self, widget: tk.Widget, text: str) -> None:
+                self.widget = widget
+                self.text = text
+                self.tooltip_window: tk.Toplevel | None = None
+                widget.bind("<Enter>", self.on_enter)
+                widget.bind("<Leave>", self.on_leave)
+
+            def on_enter(self, _event: tk.Event) -> None:
+                x, y, _, _ = self.widget.bbox("insert") if hasattr(self.widget, "bbox") else (0, 0, 0, 0)
+                x += self.widget.winfo_rootx() + 25
+                y += self.widget.winfo_rooty() + 20
+                self.tooltip_window = tk.Toplevel(self.widget)
+                self.tooltip_window.wm_overrideredirect(True)
+                self.tooltip_window.wm_geometry(f"+{x}+{y}")
+                label = tk.Label(
+                    self.tooltip_window,
+                    text=self.text,
+                    background="lightyellow",
+                    foreground="black",
+                    relief="solid",
+                    borderwidth=1,
+                    font=("MS Sans Serif", 8),
+                    justify="left",
+                    wraplength=300,
+                )
+                label.pack()
+
+            def on_leave(self, _event: tk.Event) -> None:
+                if self.tooltip_window:
+                    self.tooltip_window.destroy()
+                    self.tooltip_window = None
+
+        def get_tooltip_text(line_no: str, key: str, kind: str, note: str) -> str:
+            """Generate tooltip text explaining how each line works."""
+            if kind == "text":
+                return "Information line - no input required."
+            
+            if kind == "auto":
+                if key == "line_10100":
+                    return "Auto-calculated: Sum of employment income from all T4 slips."
+                elif key == "line_10120":
+                    return "Auto-calculated: Sum of commissions from all T4 slips."
+                elif key == "line_11300":
+                    return "Auto-calculated: Sum of box 14 from all T4A slips."
+                elif key == "line_11400":
+                    return "Auto-calculated: Sum of box 16 from all T4A slips."
+                elif key == "line_11500":
+                    return "Auto-calculated: Sum of box 20 from all T4A slips."
+                elif key == "line_11600":
+                    return "Auto-calculated: Sum of box 24 from all T4A slips."
+                elif key == "line_11700":
+                    return "Auto-calculated: Sum of box 28 from all T4A slips."
+                elif key == "line_11900":
+                    return "Auto-calculated: Sum of box 14 from all T4E slips."
+                elif key == "line_12100":
+                    return "Auto-calculated: Sum of box 13 from all T5 slips."
+                elif key == "line_12500":
+                    return "Auto-calculated: Sum of box 131 from all T4A slips."
+                elif key == "line_12900":
+                    return "Auto-calculated: Sum of boxes 16, 18, 20, 22, 26, and 28 from all T4RSP slips."
+                elif key == "line_12905":
+                    return "Auto-calculated: Sum of box 22 from all T4FHSA slips."
+                elif key == "line_12906":
+                    return "Auto-calculated: Sum of boxes 24 and 28 from all T4FHSA slips."
+                elif key == "line_13010":
+                    return "Auto-calculated: Sum of box 105 from all T4A slips."
+                elif key == "line_14400":
+                    return "Auto-calculated: Sum of box 10 from all T5007 slips."
+                elif key == "line_14500":
+                    return "Auto-calculated: Sum of box 11 from all T5007 slips."
+                elif key == "line_14600":
+                    return "Auto-calculated: Sum of box 21 from all T4A(OAS) slips."
+                elif key == "line_14700":
+                    return "Auto-calculated: Sum of lines 14400, 14500, and 14600."
+                elif key == "line_15000":
+                    return "Auto-calculated: Sum of line 14700 and line 'Line 23 plus line 29'."
+                elif key == "line_20600":
+                    return "Auto-calculated: Sum of box 52 from all T4 slips plus box 34 from all T4A slips."
+                elif key == "line_20700":
+                    return "Auto-calculated: Sum of box 20 from all T4 slips plus box 32 from all T4A slips."
+                elif key == "line_21200":
+                    return "Auto-calculated: Sum of union dues from all T4 slips."
+                elif key == "line_21300":
+                    return "Auto-calculated: Sum of box 12 from all RC62 slips."
+                elif key == "line_23300":
+                    return "Auto-calculated: Sum of lines 20700, 20800, 20805, 21000, 21200, 21300, 21400, 21500, 21700, 21900, 22000, 22100, 22200, 22215, 22400, 22900, 23100, 23200."
+                elif key == "line_23400":
+                    return "Auto-calculated: Line 15000 minus line 23300. Shows negative values in brackets."
+                elif key == "line_23600":
+                    return "Auto-calculated: Line 23400 minus line 23500, or zero if negative."
+                elif key == "line_24400":
+                    return "Auto-calculated: Sum of box 43 from all T4 slips."
+                elif key == "line_24900":
+                    return "Auto-calculated: Sum of boxes 39, 41, 91, and 92 from all T4 slips."
+                elif key == "line_25700":
+                    return "Auto-calculated: Sum of lines 24400, 24900, 24901, 25000, 25100, 25200, 25300, 25395, 25400, 25500, 25600."
+                elif key == "line_59_minus_71":
+                    return "Auto-calculated: Line 23600 minus line 25700. Shows negative values in brackets."
+                elif key == "line_26000":
+                    return "Auto-calculated: Line 23600 plus line 25999 minus line 25700, or zero if negative."
+                elif key == "line_12700_minus_12701":
+                    return "Auto-calculated: Line 12700 minus line 12701."
+                elif key == "line_total_income":
+                    return "Auto-calculated: Sum of lines 10100, 10400, 11300, 11400, 11500, 11600, 11700, 11900, 12000, 12100, 12200, 12500, 12600, 12800, 12900, 12905, 12906, 13000, 13010."
+                elif key == "line_23_plus_29":
+                    return "Auto-calculated: Sum of 'Net self-employment income' and 'Add lines 1 to 13 and lines 16 to 22'."
+                elif key == "line_3":
+                    return "Auto-calculated: Line 1 minus line 2."
+                elif key == "line_8":
+                    return "Auto-calculated: Sum of lines 5, 6, and 7."
+                elif key == "line_11":
+                    return "Auto-calculated: Sum of lines 9 and 10."
+                elif key == "line_15":
+                    return "Auto-calculated: Sum of lines 12, 13, and 14."
+                elif key == "line_20":
+                    return "Auto-calculated: Sum of lines 16, 17, 18, and 19."
+                elif key == "line_23":
+                    return "Auto-calculated: Sum of lines 21 and 22."
+                elif key == "line_24":
+                    return "Auto-calculated: Sum of lines 4, 8, 11, 15, 20, and 23."
+                elif key == "line_26":
+                    return "Auto-calculated: Line 24 minus line 25, or zero if negative."
+                elif key == "line_29":
+                    return "Auto-calculated: Whichever is less: line 26 or line 28."
+                elif key == "line_30":
+                    return "Auto-calculated: Line 26 minus line 28, or zero if negative."
+                else:
+                    return "Auto-calculated field."
+            
+            elif kind == "manual":
+                return "Manual entry: Enter the amount directly."
+            
+            elif kind == "conditional_manual":
+                if note:
+                    if "T1-M" in note:
+                        return f"Conditional manual entry: {note}. If T1-M exists, auto-fills with line 29 from T1-M. Otherwise, auto-fills with zero."
+                    elif "Schedule" in note or "T" in note:
+                        return f"Conditional manual entry: {note}. If the required document exists, manual entry is enabled. Otherwise, auto-fills with zero."
+                    else:
+                        return f"Conditional manual entry: {note}. Manual entry enabled based on conditions."
+                elif key == "line_11701":
+                    return "Conditional manual entry: Enabled if line 11700 is nonzero. Otherwise, auto-fills with zero."
+                elif key == "line_12600":
+                    return "Conditional manual entry: Enabled if line 12599 is nonzero. Otherwise, auto-fills with zero."
+                elif key == "line_12800":
+                    return "Conditional manual entry: Enabled if line 12799 is nonzero. Otherwise, auto-fills with zero."
+                elif key == "line_22000":
+                    return "Conditional manual entry: Enabled if line 21999 is nonzero. Otherwise, auto-fills with zero."
+                elif key == "line_25000":
+                    return "Conditional manual entry: If line 14600 is zero, auto-fills with line 14700. Otherwise, manual entry."
+                elif key == "line_23500":
+                    return "Conditional manual entry: Enabled if (line 11900 is nonzero and line 23400 > 79000) OR ((line 11300 is nonzero OR line 14600 is nonzero) and line 23400 > 90997). Otherwise, auto-fills with zero."
+                elif key == "line_30000":
+                    return "Conditional auto-fill: If line 23600 ≤ 173205, auto-fills with 15705. If line 23600 > 246752, auto-fills with 14156. Otherwise, manual entry."
+                else:
+                    return "Conditional manual entry: Manual entry enabled based on conditions."
+            
+            elif kind == "manual_max_5000":
+                return "Manual entry: Maximum value is 5000. Values over 5000 will be automatically reduced to 5000."
+            
+            elif kind == "manual_int":
+                return "Manual entry: Enter a whole number (integer)."
+            
+            return "Entry field."
+
+        def is_number(value: str) -> bool:
+            if not value.strip():
+                return True
+            try:
+                float(value.replace(",", ""))
+                return True
+            except ValueError:
+                return False
+
+        def is_integer(value: str) -> bool:
+            if not value.strip():
+                return True
+            try:
+                int(value)
+                return True
+            except ValueError:
+                return False
+
+        def set_auto_value(key: str, value: float | int) -> None:
+            entry = entries[key]
+            entry.config(state="normal")
+            entry.delete(0, tk.END)
+            if isinstance(value, int):
+                entry.insert(0, str(value))
+            else:
+                entry.insert(0, f"{value:,.2f}")
+            entry.config(state="readonly")
+
+        def update_line_3() -> None:
+            try:
+                line_1 = int(entries["line_1"].get() or 0)
+            except (TypeError, ValueError):
+                line_1 = 0
+            try:
+                line_2 = int(entries["line_2"].get() or 0)
+            except (TypeError, ValueError):
+                line_2 = 0
+            result = line_1 - line_2
+            set_auto_value("line_3", result)
+
+        def update_line_8() -> None:
+            try:
+                value_str = entries["line_5"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_5 = float(value_str)
+            except (TypeError, ValueError):
+                line_5 = 0.0
+            try:
+                value_str = entries["line_6"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_6 = float(value_str)
+            except (TypeError, ValueError):
+                line_6 = 0.0
+            try:
+                value_str = entries["line_7"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_7 = float(value_str)
+            except (TypeError, ValueError):
+                line_7 = 0.0
+            result = line_5 + line_6 + line_7
+            set_auto_value("line_8", result)
+
+        def update_line_11() -> None:
+            try:
+                value_str = entries["line_9"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_9 = float(value_str)
+            except (TypeError, ValueError):
+                line_9 = 0.0
+            try:
+                value_str = entries["line_10"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_10 = float(value_str)
+            except (TypeError, ValueError):
+                line_10 = 0.0
+            result = line_9 + line_10
+            set_auto_value("line_11", result)
+
+        def update_line_15() -> None:
+            try:
+                value_str = entries["line_12"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_12 = float(value_str)
+            except (TypeError, ValueError):
+                line_12 = 0.0
+            try:
+                value_str = entries["line_13"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_13 = float(value_str)
+            except (TypeError, ValueError):
+                line_13 = 0.0
+            try:
+                value_str = entries["line_14"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_14 = float(value_str)
+            except (TypeError, ValueError):
+                line_14 = 0.0
+            result = line_12 + line_13 + line_14
+            set_auto_value("line_15", result)
+
+        def update_line_20() -> None:
+            try:
+                value_str = entries["line_16"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_16 = float(value_str)
+            except (TypeError, ValueError):
+                line_16 = 0.0
+            try:
+                value_str = entries["line_17"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_17 = float(value_str)
+            except (TypeError, ValueError):
+                line_17 = 0.0
+            try:
+                value_str = entries["line_18"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_18 = float(value_str)
+            except (TypeError, ValueError):
+                line_18 = 0.0
+            try:
+                value_str = entries["line_19"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_19 = float(value_str)
+            except (TypeError, ValueError):
+                line_19 = 0.0
+            result = line_16 + line_17 + line_18 + line_19
+            set_auto_value("line_20", result)
+
+        def update_line_23() -> None:
+            try:
+                value_str = entries["line_21"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_21 = float(value_str)
+            except (TypeError, ValueError):
+                line_21 = 0.0
+            try:
+                value_str = entries["line_22"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_22 = float(value_str)
+            except (TypeError, ValueError):
+                line_22 = 0.0
+            result = line_21 + line_22
+            set_auto_value("line_23", result)
+
+        def update_line_24() -> None:
+            try:
+                value_str = entries["line_4"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_4 = float(value_str)
+            except (TypeError, ValueError):
+                line_4 = 0.0
+            try:
+                value_str = entries["line_8"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_8 = float(value_str)
+            except (TypeError, ValueError):
+                line_8 = 0.0
+            try:
+                value_str = entries["line_11"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_11 = float(value_str)
+            except (TypeError, ValueError):
+                line_11 = 0.0
+            try:
+                value_str = entries["line_15"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_15 = float(value_str)
+            except (TypeError, ValueError):
+                line_15 = 0.0
+            try:
+                value_str = entries["line_20"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_20 = float(value_str)
+            except (TypeError, ValueError):
+                line_20 = 0.0
+            try:
+                value_str = entries["line_23"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_23 = float(value_str)
+            except (TypeError, ValueError):
+                line_23 = 0.0
+            result = line_4 + line_8 + line_11 + line_15 + line_20 + line_23
+            set_auto_value("line_24", result)
+
+        def update_line_26() -> None:
+            try:
+                value_str = entries["line_24"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_24 = float(value_str)
+            except (TypeError, ValueError):
+                line_24 = 0.0
+            try:
+                value_str = entries["line_25"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_25 = float(value_str)
+            except (TypeError, ValueError):
+                line_25 = 0.0
+            result = max(0.0, line_24 - line_25)
+            set_auto_value("line_26", result)
+
+        def update_line_29() -> None:
+            try:
+                value_str = entries["line_26"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_26 = float(value_str)
+            except (TypeError, ValueError):
+                line_26 = 0.0
+            try:
+                value_str = entries["line_28"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_28 = float(value_str)
+            except (TypeError, ValueError):
+                line_28 = 0.0
+            result = min(line_26, line_28)
+            set_auto_value("line_29", result)
+
+        def update_line_30() -> None:
+            try:
+                value_str = entries["line_26"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_26 = float(value_str)
+            except (TypeError, ValueError):
+                line_26 = 0.0
+            try:
+                value_str = entries["line_28"].get() or "0"
+                value_str = value_str.replace(",", "")
+                line_28 = float(value_str)
+            except (TypeError, ValueError):
+                line_28 = 0.0
+            result = max(0.0, line_26 - line_28)
+            set_auto_value("line_30", result)
+
+        def validate_manual(key: str) -> bool:
+            entry = entries[key]
+            error = errors[key]
+            raw = entry.get().strip()
+            if not raw:
+                error.config(text="")
+                return True
+            if is_number(raw):
+                error.config(text="")
+                return True
+            error.config(text="Enter a number")
+            return False
+
+        def validate_manual_int(key: str) -> bool:
+            entry = entries[key]
+            error = errors[key]
+            raw = entry.get().strip()
+            if not raw:
+                error.config(text="")
+                return True
+            if is_integer(raw):
+                error.config(text="")
+                return True
+            error.config(text="Enter a whole number")
+            return False
+
+        def on_line_14_change(_event: tk.Event) -> None:
+            raw = entries["line_14"].get().strip()
+            if not raw:
+                return
+            try:
+                value = float(raw.replace(",", ""))
+                if value > 5000:
+                    entries["line_14"].config(state="normal")
+                    entries["line_14"].delete(0, tk.END)
+                    entries["line_14"].insert(0, "5000.00")
+                    entries["line_14"].config(state="normal")
+                    errors["line_14"].config(text="Maximum 5000")
+            except (TypeError, ValueError):
+                pass
+
+        row = 0
+        for line_no, label, key, kind, note, indent_spaces in line_defs:
+            row_frame = tk.Frame(lines_frame, bg="light gray")
+            row_frame.grid(row=row, column=0, sticky="ew", padx=4, pady=2)
+            if key:
+                row_frames[key] = row_frame
+            lines_frame.columnconfigure(0, weight=1)
+            row_frame.columnconfigure(2, weight=1)
+
+            indent_text = " " * indent_spaces
+            if line_no:
+                line_label_text = f"{indent_text}{line_no}: {label}"
+            else:
+                line_label_text = f"{indent_text}{label}"
+
+            line_label = tk.Label(row_frame, text=line_label_text, bg="light gray", anchor="w", wraplength=500)
+            line_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
+
+            if kind == "text":
+                for widget in (row_frame, line_label):
+                    bind_scroll(widget)
+                row += 1
+                continue
+
+            if note:
+                note_label = tk.Label(row_frame, text=note, bg="light gray", fg="gray", anchor="w")
+                note_label.grid(row=0, column=1, sticky="w", padx=(0, 8))
+            else:
+                note_label = None
+
+            if key:
+                entry = tk.Entry(row_frame, width=20)
+                if kind == "auto":
+                    entry.config(state="readonly")
+                elif kind == "manual_int":
+                    pass
+                entry.grid(row=0, column=2, sticky="e", padx=(0, 4))
+                entries[key] = entry
+
+                error = tk.Label(row_frame, text="", fg="red", bg="light gray", anchor="w", width=15)
+                error.grid(row=0, column=3, sticky="w")
+                errors[key] = error
+
+                if kind == "manual_int":
+                    entry.bind("<KeyRelease>", lambda _event, k=key: validate_manual_int(k))
+                elif kind == "manual" or kind == "manual_max_5000":
+                    self._bind_two_decimal_format(entry)
+                    entry.bind("<KeyRelease>", lambda _event, k=key: validate_manual(k))
+                    if kind == "manual_max_5000":
+                        entry.bind("<FocusOut>", on_line_14_change)
+
+            # Bind scrolling to all widgets
+            widgets_to_bind = [row_frame, line_label]
+            if note_label:
+                widgets_to_bind.append(note_label)
+            if key:
+                widgets_to_bind.append(entry)
+                widgets_to_bind.append(error)
+            for widget in widgets_to_bind:
+                bind_scroll(widget)
+
+            row += 1
+
+        # Load existing values
+        if is_edit:
+            existing = self.t4_records[index]
+            for key in entries:
+                value = existing.get(key, "")
+                if value != "":
+                    try:
+                        if key == "line_1" or key == "line_2":
+                            entries[key].insert(0, str(int(value)))
+                        else:
+                            entries[key].insert(0, f"{float(value):.2f}")
+                    except (TypeError, ValueError):
+                        entries[key].insert(0, str(value))
+
+        # Bindings for auto-calculation triggers
+        entries["line_1"].bind("<FocusOut>", lambda _event: update_line_3())
+        entries["line_2"].bind("<FocusOut>", lambda _event: update_line_3())
+
+        for key in ["line_5", "line_6", "line_7"]:
+            entries[key].bind("<FocusOut>", lambda _event: update_line_8())
+
+        for key in ["line_9", "line_10"]:
+            entries[key].bind("<FocusOut>", lambda _event: update_line_11())
+
+        for key in ["line_12", "line_13", "line_14"]:
+            entries[key].bind("<FocusOut>", lambda _event: update_line_15())
+
+        for key in ["line_16", "line_17", "line_18", "line_19"]:
+            entries[key].bind("<FocusOut>", lambda _event: update_line_20())
+
+        for key in ["line_21", "line_22"]:
+            entries[key].bind("<FocusOut>", lambda _event: update_line_23())
+
+        entries["line_4"].bind("<FocusOut>", lambda _event: update_line_24())
+        entries["line_8"].bind("<FocusOut>", lambda _event: update_line_24())
+        entries["line_11"].bind("<FocusOut>", lambda _event: update_line_24())
+        entries["line_15"].bind("<FocusOut>", lambda _event: update_line_24())
+        entries["line_20"].bind("<FocusOut>", lambda _event: update_line_24())
+        entries["line_23"].bind("<FocusOut>", lambda _event: update_line_24())
+
+        entries["line_24"].bind("<FocusOut>", lambda _event: update_line_26())
+        entries["line_25"].bind("<FocusOut>", lambda _event: update_line_26())
+
+        entries["line_26"].bind("<FocusOut>", lambda _event: update_line_29())
+        entries["line_28"].bind("<FocusOut>", lambda _event: (update_line_29(), update_line_30()))
+
+        # Initialize auto-calculated values
+        update_line_3()
+        update_line_8()
+        update_line_11()
+        update_line_15()
+        update_line_20()
+        update_line_23()
+        update_line_24()
+        update_line_26()
+        update_line_29()
+        update_line_30()
+
+        btn_frame = tk.Frame(dialog, bg="light gray")
+        btn_frame.pack(pady=10)
+
+        def on_save() -> None:
+            # Validate all manual entries
+            for key, entry in entries.items():
+                if entry.cget("state") == "readonly":
+                    continue
+                if key == "line_1" or key == "line_2":
+                    if not validate_manual_int(key):
+                        messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                        return
+                else:
+                    if not validate_manual(key):
+                        messagebox.showerror("Invalid Amount", "Please correct invalid amounts.")
+                        return
+
+            record = {"doc_type": "T1M"}
+            for key, entry in entries.items():
+                if entry.cget("state") == "readonly":
+                    # Get the value, handling comma formatting
+                    raw = entry.get().strip()
+                    if raw:
+                        try:
+                            value = float(raw.replace(",", ""))
+                            record[key] = value
+                        except (TypeError, ValueError):
+                            pass
+                elif key == "line_1" or key == "line_2":
+                    raw = entry.get().strip()
+                    if raw:
+                        try:
+                            record[key] = int(raw)
+                        except (TypeError, ValueError):
+                            record[key] = 0
+                else:
+                    raw = entry.get().strip()
+                    if raw:
+                        try:
+                            record[key] = float(raw.replace(",", ""))
+                        except (TypeError, ValueError):
+                            pass
+
+            if is_edit:
+                self.t4_records[index] = record
+            else:
+                self.t4_records.append(record)
+            self._refresh_list()
+            close_dialog()
+
+        save_btn = tk.Button(btn_frame, text="Save" if is_edit else "Add", width=10, command=on_save)
+        save_btn.pack(side="left", padx=6)
+        cancel_btn = tk.Button(btn_frame, text="Cancel", width=10, command=close_dialog)
+        cancel_btn.pack(side="left", padx=6)
+
     def _open_t1032_dialog(self, index: int | None = None) -> None:
         dialog = tk.Toplevel(self.root)
         dialog.title("Add T1032" if index is None else "Edit T1032")
@@ -2462,7 +4463,7 @@ class TaxApp:
         info.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=4)
 
         box10_label = tk.Label(
-            dialog, text="Box 10 - Total benefit paid", bg="light gray", anchor="w"
+            dialog, text="Box 10: Total benefits paid", bg="light gray", anchor="w"
         )
         box10_label.grid(row=2, column=0, sticky="w", padx=8, pady=4)
         box10_entry = tk.Entry(dialog, width=28)
@@ -2473,7 +4474,7 @@ class TaxApp:
 
         box12_label = tk.Label(
             dialog,
-            text="Box 12 - Repayment of previous-year benefits",
+            text="Box 12: Repayment of benefits for previous years",
             bg="light gray",
             anchor="w",
         )
@@ -3106,6 +5107,8 @@ class TaxApp:
             label = record.get("institution_name", "this institution")
         elif doc_type == "T1":
             label = "T1"
+        elif doc_type == "T1M":
+            label = "T1-M"
         elif doc_type == "CHARITY":
             label = record.get("charity_name", "this charity")
         elif doc_type == "T4AOAS":
@@ -3485,6 +5488,321 @@ class TaxApp:
                         "12701",
                         "Capital gains reduction",
                         record.get("line_12701", 0.0),
+                    ),
+                    (
+                        "",
+                        "Line 12700 minus line 12701",
+                        record.get("line_12700_minus_12701", 0.0),
+                    ),
+                    (
+                        "",
+                        "Support payments received (See Guide P102)",
+                        None,
+                    ),
+                    (
+                        "12799",
+                        "   Total",
+                        record.get("line_12799", 0.0),
+                    ),
+                    (
+                        "12800",
+                        "   Taxable amount",
+                        record.get("line_12800", 0.0),
+                    ),
+                    (
+                        "12900",
+                        "Registered retirement savings plan (RRSP) income",
+                        record.get("line_12900", 0.0),
+                    ),
+                    (
+                        "12905",
+                        "Taxable first home savings account (FHSA) income",
+                        record.get("line_12905", 0.0),
+                    ),
+                    (
+                        "12906",
+                        "Taxable FHSA income - other",
+                        record.get("line_12906", 0.0),
+                    ),
+                    (
+                        "13000",
+                        "Other income",
+                        record.get("line_13000", 0.0),
+                    ),
+                    (
+                        "13010",
+                        "Taxable scholarships, fellowships, bursaries, and artists' project grants",
+                        record.get("line_13010", 0.0),
+                    ),
+                    (
+                        "",
+                        "Add lines 1 to 13 and lines 16 to 22",
+                        record.get("line_total_income", 0.0),
+                    ),
+                    (
+                        "",
+                        "Net self-employment income",
+                        record.get("line_net_self_employment", 0.0),
+                    ),
+                    (
+                        "",
+                        "Line 23 plus line 29",
+                        record.get("line_23_plus_29", 0.0),
+                    ),
+                    (
+                        "14400",
+                        "Workers' compensation benefits",
+                        record.get("line_14400", 0.0),
+                    ),
+                    (
+                        "14500",
+                        "Social assistance payments",
+                        record.get("line_14500", 0.0),
+                    ),
+                    (
+                        "14600",
+                        "Net federal supplements paid",
+                        record.get("line_14600", 0.0),
+                    ),
+                    (
+                        "14700",
+                        "Add lines 31 to 33",
+                        record.get("line_14700", 0.0),
+                    ),
+                    (
+                        "15000",
+                        "Total income",
+                        record.get("line_15000", 0.0),
+                    ),
+                    (
+                        "20600",
+                        "Pension adjustment",
+                        record.get("line_20600", 0.0),
+                    ),
+                    (
+                        "20700",
+                        "Registered pension plan (RPP) deduction",
+                        record.get("line_20700", 0.0),
+                    ),
+                    (
+                        "20800",
+                        "RRSP deduction",
+                        record.get("line_20800", 0.0),
+                    ),
+                    (
+                        "20805",
+                        "FHSA deduction",
+                        record.get("line_20805", 0.0),
+                    ),
+                    (
+                        "20810",
+                        "Pooled registered pension plan employer contributions",
+                        record.get("line_20810", 0.0),
+                    ),
+                    (
+                        "21000",
+                        "Deduction for elected split-pension amount",
+                        record.get("line_21000", 0.0),
+                    ),
+                    (
+                        "21200",
+                        "Annual union, professional, or like dues",
+                        record.get("line_21200", 0.0),
+                    ),
+                    (
+                        "21300",
+                        "Universal child care benefit (UCCB) repayment",
+                        record.get("line_21300", 0.0),
+                    ),
+                    (
+                        "21400",
+                        "Child care expenses",
+                        record.get("line_21400", 0.0),
+                    ),
+                    (
+                        "21500",
+                        "Disability supports deduction",
+                        record.get("line_21500", 0.0),
+                    ),
+                    (
+                        "",
+                        "Business investment loss",
+                        None,
+                    ),
+                    (
+                        "21698",
+                        "   Gross Period 1",
+                        record.get("line_21698", 0.0),
+                    ),
+                    (
+                        "21699",
+                        "   Gross Period 2",
+                        record.get("line_21699", 0.0),
+                    ),
+                    (
+                        "21700",
+                        "   Allowable business investment loss deduction",
+                        record.get("line_21700", 0.0),
+                    ),
+                    (
+                        "21900",
+                        "Moving expenses",
+                        record.get("line_21900", 0.0),
+                    ),
+                    (
+                        "",
+                        "Support payments made",
+                        None,
+                    ),
+                    (
+                        "21999",
+                        "   Total",
+                        record.get("line_21999", 0.0),
+                    ),
+                    (
+                        "22000",
+                        "   Allowable deduction",
+                        record.get("line_22000", 0.0),
+                    ),
+                    (
+                        "22100",
+                        "Carrying charges, interest expenses and other expenses",
+                        record.get("line_22100", 0.0),
+                    ),
+                    (
+                        "22200",
+                        "Deduction for CPP or QPP contributions on self-employment income and other earnings",
+                        record.get("line_22200", 0.0),
+                    ),
+                    (
+                        "22215",
+                        "Deduction for CPP or QPP enhanced contributions on employment income",
+                        record.get("line_22215", 0.0),
+                    ),
+                    (
+                        "22400",
+                        "Exploration and development expenses",
+                        record.get("line_22400", 0.0),
+                    ),
+                    (
+                        "22900",
+                        "Other employment expenses",
+                        record.get("line_22900", 0.0),
+                    ),
+                    (
+                        "23100",
+                        "Clergy residence deduction",
+                        record.get("line_23100", 0.0),
+                    ),
+                    (
+                        "23200",
+                        "Other deductions",
+                        record.get("line_23200", 0.0),
+                    ),
+                    (
+                        "23300",
+                        "Add lines 37 to 54",
+                        record.get("line_23300", 0.0),
+                    ),
+                    (
+                        "23400",
+                        "Net income before adjustments",
+                        record.get("line_23400", 0.0),
+                    ),
+                    (
+                        "23500",
+                        "Social benefit repayment",
+                        record.get("line_23500", 0.0),
+                    ),
+                    (
+                        "23600",
+                        "Net income",
+                        record.get("line_23600", 0.0),
+                    ),
+                    (
+                        "24400",
+                        "Canadian Armed Forces personnel and police deduction",
+                        record.get("line_24400", 0.0),
+                    ),
+                    (
+                        "24900",
+                        "Security options deductions",
+                        record.get("line_24900", 0.0),
+                    ),
+                    (
+                        "24901",
+                        "Additional security options deduction",
+                        record.get("line_24901", 0.0),
+                    ),
+                    (
+                        "25000",
+                        "Other payments deductions",
+                        record.get("line_25000", 0.0),
+                    ),
+                    (
+                        "25100",
+                        "Limited partnership losses of other years",
+                        record.get("line_25100", 0.0),
+                    ),
+                    (
+                        "25200",
+                        "Non-capital losses of other years",
+                        record.get("line_25200", 0.0),
+                    ),
+                    (
+                        "25300",
+                        "Net capital losses of other years",
+                        record.get("line_25300", 0.0),
+                    ),
+                    (
+                        "25395",
+                        "Capital gains deduction for qualifying business transfer",
+                        record.get("line_25395", 0.0),
+                    ),
+                    (
+                        "25400",
+                        "Capital gains deduction",
+                        record.get("line_25400", 0.0),
+                    ),
+                    (
+                        "25500",
+                        "Northern residents deductions",
+                        record.get("line_25500", 0.0),
+                    ),
+                    (
+                        "25600",
+                        "Additional deductions",
+                        record.get("line_25600", 0.0),
+                    ),
+                    (
+                        "25700",
+                        "Add lines 60 to 70",
+                        record.get("line_25700", 0.0),
+                    ),
+                    (
+                        "",
+                        "Line 59 minus line 71",
+                        record.get("line_59_minus_71", 0.0),
+                    ),
+                    (
+                        "25999",
+                        "Capital gains reduction add-back",
+                        record.get("line_25999", 0.0),
+                    ),
+                    (
+                        "26000",
+                        "Taxable income",
+                        record.get("line_26000", 0.0),
+                    ),
+                    (
+                        "30000",
+                        "Basic personal amount",
+                        record.get("line_30000", 0.0),
+                    ),
+                    (
+                        "30100",
+                        "Age amount",
+                        record.get("line_30100", 0.0),
                     ),
                 ]
 
