@@ -69,9 +69,24 @@ Capital gains inclusion, dividend gross-ups and credits (Ontario's non-eligible 
 - Age amount: born in 1961 or earlier. Seniors' transit: 1960 or earlier. Care at home: 1956 or earlier
 - Ontario child reduction: born in 2008 or later. Trillium senior amounts: born in 1962 or earlier
 
-## Known issue in the 2025 version (left as is)
+## Errors fixed in the form-by-form check (2026 only)
 
-The top-up credit uses 0.5% of credits over $57,375. CRA's worksheet uses 3.45% of (line 33800 + Schedule 9 line 22 - 8,319.38). Results usually differ by about $1. Use the worksheet if line 34990 applies.
+These came over from the 2025 version, which still has them.
+
+- T4E: tax-exempt benefits in box 18 were taxed on line 11900. Boxes 21 and 30 were not used or missing.
+- T4PS: box 37 was added to investment income, but it is already inside box 35.
+- Farming and fishing: gross income was used as net income. Net amounts now have their own lines.
+- Trillium: senior amounts now apply when only the spouse is 64 or older, and the $25 student residence amount is no longer counted twice.
+- LIFT, seniors care at home, and Trillium: income now excludes UCCB and RDSP income.
+- T2125: line 9974 was missing.
+- T5013: boxes 103, 114, 120, and 121 were missing.
+- Top-up credit (line 34990): 2025 uses 0.5% of credits over $57,375. CRA's worksheet uses 3.45% of (line 33800 + Schedule 9 line 22 - 8,319.38). The difference is usually about $1.
+
+New review warnings: possible refundable medical expense supplement (line 45200), foreign tax paid with no credit claimed, CPP over-deducted alongside self-employment, and gross farming or fishing income with no net.
+
+## Not calculated
+
+These are typed in from other forms: T3 slips, T776, T777, T778, T2042, T2121, T2209, T691, T1032, Schedules 2, 5, 12, 13 and 15, ON479-A, and line 45200.
 
 ## Sources
 

@@ -774,6 +774,8 @@ const T4A_OTHER = ['018', '028', '030', '040', '042', '106', '109', '117', '123'
 const T4A_AGE = ['024', '133', '194'];   // line 11500 if 65+ or received on a spouse's death, otherwise line 13000
 const sBoxes = (c, slip, boxes) => boxes.reduce((t, k) => t + c.s(slip, k), 0);
 const t4aAge = c => sBoxes(c, 'T4A', T4A_AGE);
+// Adjusted net income: line 23600 plus UCCB repayments, minus UCCB and RDSP income
+const adjNI = c => pos(c.v('T1.23600') + c.v('T1.21300') - c.v('T1.11700') - c.v('T1.12500'));
 const pensionSr = c => c.m.age65 || c.m.rifSpouseDeath;
 
 function politicalCredit(c) {
@@ -872,8 +874,9 @@ const SLIPS = [
     ['18', 'Taxable pension paid'], ['20', 'Overpayment recovered'], ['21', 'Net supplements paid'], ['22', 'Income tax deducted']] },
   { id: 'T4E', title: 'T4E – Statement of Employment Insurance and Other Benefits', payer: "Payer's name", boxes: [
     ['7', 'Repayment rate (%)', 'pct'], ['14', 'Total benefits paid'], ['15', 'Regular and other benefits paid'],
-    ['17', 'Employment benefits and support measures paid'], ['18', 'Tax exempt benefits'],
-    ['20', 'Taxable tuition assistance'], ['21', 'Non-taxable tuition assistance'], ['22', 'Income tax deducted']] },
+    ['17', 'Employment benefits and support measures paid'], ['18', 'Tax exempt benefits (included in box 14)', null, 'Subtracted on line 11900'],
+    ['20', 'Taxable tuition assistance'], ['21', 'Non-taxable tuition assistance', null, 'Line 25600'], ['22', 'Income tax deducted'],
+    ['30', 'Total repayment', null, 'Line 23200']] },
   { id: 'T5', title: 'T5 – Statement of Investment Income', payer: "Payer's name", boxes: [
     ['24', 'Actual amount of eligible dividends'], ['25', 'Taxable amount of eligible dividends'],
     ['10', 'Actual amount of dividends other than eligible'], ['11', 'Taxable amount of dividends other than eligible'],
@@ -902,16 +905,16 @@ const SLIPS = [
   { id: 'T5007', title: 'T5007 – Statement of Benefits', payer: 'Payer', boxes: [
     ['10', "Workers' compensation benefits"], ['11', 'Social assistance payments or provincial or territorial supplements']] },
   { id: 'T5013', title: 'T5013 – Statement of Partnership Income', payer: 'Partnership', boxes: [
-    ['101', "Limited partner's farming income (loss)"], ['104', "Limited partner's business income (loss)"], ['107', "Limited partner's rental income (loss)"],
+    ['101', "Limited partner's farming income (loss)"], ['103', "Limited partner's fishing income (loss)", null, 'Line 14300'], ['104', "Limited partner's business income (loss)"], ['107', "Limited partner's rental income (loss)"],
     ['110', 'Canadian and foreign net rental income (loss)'], ['116', 'Business income (loss)'], ['117', 'Gross Canadian and foreign rental income'],
-    ['118', 'Gross business income'], ['128', 'Interest from Canadian sources'], ['130', 'Taxable amount of dividends other than eligible'],
+    ['118', 'Gross business income'], ['114', 'Other income', null, 'Line 13000'], ['120', 'Professional income (loss)', null, 'Line 13700'], ['121', 'Gross professional income', null, 'Line 13699'], ['128', 'Interest from Canadian sources'], ['130', 'Taxable amount of dividends other than eligible'],
     ['133', 'Taxable amount of eligible dividends'], ['135', 'Foreign dividend and interest income'], ['146', 'Other investment income'],
     ['151', 'Capital gains (losses)']] },
   { id: 'T4PS', title: 'T4PS – Statement of Employee Profit-Sharing Plan Allocations and Payments', payer: "Employer's name", boxes: [
     ['24', 'Actual amount of dividends other than eligible'], ['25', 'Taxable amount of dividends other than eligible'],
     ['30', 'Actual amount of eligible dividends'], ['31', 'Taxable amount of eligible dividends'], ['34', 'Capital gains or losses'],
-    ['35', 'Other employment income'], ['36', 'Total amount forfeited due to withdrawal from plan'], ['37', 'Foreign non-business income'],
-    ['38', 'Foreign capital gains or losses'], ['39', 'Foreign non-business income tax'], ['41', 'Employee profit sharing plan contributions']] },
+    ['35', 'Other employment income'], ['36', 'Total amount forfeited due to withdrawal from plan'], ['37', 'Foreign non-business income (included in box 35)', null, 'Foreign tax credit only'],
+    ['38', 'Foreign capital gains or losses (included in box 34)', null, 'Foreign tax credit only'], ['39', 'Foreign non-business income tax'], ['41', 'Employee profit sharing plan contributions']] },
   { id: 'T4ARCA', title: 'T4A-RCA – Distributions from a Retirement Compensation Arrangement', payer: 'Custodian', boxes: [
     ['14', 'Refund of employee contributions'], ['16', 'Distributions'], ['17', 'Distributions eligible for pension income splitting (in box 16)'],
     ['18', 'Selling price of an interest in the RCA'], ['20', 'Other amounts'], ['22', 'Income tax deducted']] },
@@ -949,7 +952,7 @@ function buildForms() {
     I(6, '11600', 'Elected split-pension amount', { req: 'T1032' }),
     I(7, '11700', 'Universal child care benefit (UCCB)', { req: 'RC62' }),
     I(null, '11701', 'UCCB amount designated to a dependant', { sub: true }),
-    F(8, '11900', 'Employment insurance (EI) and other benefits', c => c.s('T4E', '14'), { req: 'T4E' }),
+    F(8, '11900', 'Employment insurance (EI) and other benefits', c => c.slipRows('T4E').reduce((t, b) => t + pos((+b['14'] || 0) - (+b['18'] || 0)), 0), { req: 'T4E', note: 'T4E box 14 minus box 18.' }),
     I(null, '11905', 'EI maternity and parental benefits, and PPIP benefits', { sub: true }),
     H('Taxable amount of dividends from taxable Canadian corporations', 2),
     F(9, '12000', 'Amount of dividends (eligible and other than eligible)', c => c.v('FW.D17') ),
@@ -969,20 +972,22 @@ function buildForms() {
     F(16, '12900', 'Registered retirement savings plan (RRSP) income', c => rrsp(c).inc, { note: 'T4RSP boxes 16, 18, 20, 22, 26, 28 and 34.' }),
     F(17, '12905', 'Taxable first home savings account (FHSA) income', c => c.s('T4FHSA', '22') + c.s('T4FHSA', '26')),
     F(18, '12906', 'Taxable FHSA income – other', c => c.s('T4FHSA', '24') + c.s('T4FHSA', '28')),
-    F(19, '13000', 'Other income', c => sBoxes(c, 'T4A', T4A_OTHER) + (pensionSr(c) ? 0 : t4aAge(c)) + rif(c).oth + ['14', '16', '18', '20'].reduce((t, k) => t + c.s('T4ARCA', k), 0)),
+    F(19, '13000', 'Other income', c => sBoxes(c, 'T4A', T4A_OTHER) + (pensionSr(c) ? 0 : t4aAge(c)) + rif(c).oth + c.s('T5013', '114') + ['14', '16', '18', '20'].reduce((t, k) => t + c.s('T4ARCA', k), 0)),
     F(20, '13010', "Taxable scholarships, fellowships, bursaries, and artists' project grants", c => c.s('T4A', '105'), { note: 'Box 105 amounts are exempt for students eligible for the education amount; override if so.' }),
     F(21, null, 'Add lines 1 to 20', c => sum(...['10100','10400','11300','11400','11500','11600','11700','11900','12000','12100','12200','12500','12600','12700','12800','12900','12905','12906','13000','13010'].map(k => c.v('T1.' + k))), { total: true }),
-    H('Self-employment income', 10),
+    H('Self-employment income', 12),
     F(null, '13499', 'Business income – gross', c => (bizType(c) === 'business' ? c.v('T2125.8299') : 0) + c.s('T5013', '118'), { sub: true }),
     F(22, '13500', 'Business income – net', c => (bizType(c) === 'business' ? c.v('T2125.9946') : 0) + c.s('T5013', '116'), { note: 'From Form T2125 (when the business type is "business") plus T5013 box 116.' }),
-    F(null, '13699', 'Professional income – gross', c => bizType(c) === 'professional' ? c.v('T2125.8299') : 0, { sub: true }),
-    F(23, '13700', 'Professional income – net', c => bizType(c) === 'professional' ? c.v('T2125.9946') : 0),
+    F(null, '13699', 'Professional income – gross', c => (bizType(c) === 'professional' ? c.v('T2125.8299') : 0) + c.s('T5013', '121'), { sub: true }),
+    F(23, '13700', 'Professional income – net', c => (bizType(c) === 'professional' ? c.v('T2125.9946') : 0) + c.s('T5013', '120')),
     F(null, '13899', 'Commission income – gross', c => bizType(c) === 'commission' ? c.v('T2125.8299') : c.s('T4A', '020'), { sub: true }),
     F(24, '13900', 'Commission income – net', c => bizType(c) === 'commission' ? c.v('T2125.9946') : c.s('T4A', '020')),
     I(null, '14099', 'Farming income – gross', { sub: true }),
-    F(25, '14100', 'Farming income – net', c => c.v('T1.14099') + c.s('T5013', '101')),
+    I(null, null, 'Your own farming income – net (T2042)', { sub: true, k: 'FARMN', req: 'T2042' }),
+    F(25, '14100', 'Farming income – net', c => c.v('T1.FARMN') + c.s('T5013', '101')),
     I(null, '14299', 'Fishing income – gross', { sub: true }),
-    F(26, '14300', 'Fishing income – net', c => c.v('T1.14299')),
+    I(null, null, 'Your own fishing income – net (T2121)', { sub: true, k: 'FISHN', req: 'T2121' }),
+    F(26, '14300', 'Fishing income – net', c => c.v('T1.FISHN') + c.s('T5013', '103')),
     F(27, null, 'Add lines 22 to 26', c => sum(...['13500','13700','13900','14100','14300'].map(k => c.v('T1.' + k))), { total: true }),
     F(28, null, 'Line 21 plus line 27', c => c.v('T1.L21') + c.v('T1.L27'), { total: true }),
     F(29, '14400', "Workers' compensation benefits", c => c.s('T5007', '10')),
@@ -1015,7 +1020,7 @@ function buildForms() {
     F(50, '22900', 'Other employment expenses', c => c.s('T4PS', '36') + c.v('T1.EMPX')),
     I(null, null, 'Employment expenses (T777) and other amounts not on a slip', { sub: true, k: 'EMPX', req: 'T777', note: 'The labour mobility deduction for tradespeople is now up to $10,000 a year, and lodging must be at least 120 km closer to the temporary work site.' }),
     I(51, '23100', 'Clergy residence deduction', { req: 'T1223' }),
-    F(52, '23200', 'Other deductions', c => rrsp(c).neg + rif(c).neg + c.s('T4A', '201') + c.v('T1.ODED'), { note: 'Includes negative T4RSP box 28 and T4RIF box 22 amounts, and T4A box 201 repayments.' }),
+    F(52, '23200', 'Other deductions', c => rrsp(c).neg + rif(c).neg + c.s('T4A', '201') + c.s('T4E', '30') + c.v('T1.ODED'), { note: 'Includes negative T4RSP box 28 and T4RIF box 22 amounts, T4A box 201 repayments, and T4E box 30.' }),
     I(null, null, 'Other deductions not on a slip', { sub: true, k: 'ODED' }),
     F(53, '23300', 'Add lines 35 to 52', c => sum(...['20700','20800','20805','21000','21200','21300','21400','21500','21700','21900','22000','22100','22200','22215','22400','22900','23100','23200'].map(k => c.v('T1.' + k))), { total: true }),
     F(54, '23400', 'Net income before adjustments (line 34 minus line 53)', c => c.v('T1.L34') - c.v('T1.23300'), { total: true }),
@@ -1033,7 +1038,7 @@ function buildForms() {
     I(64, '25395', 'Capital gains deduction for qualifying business transfer', { req: 'T2048' }),
     I(65, '25400', 'Capital gains deduction', { req: 'T657' }),
     I(66, '25500', 'Northern residents deductions', { req: 'T2222' }),
-    F(67, '25600', 'Additional deductions', c => c.s('T4A', '196') + c.v('T1.ADDD'), { note: 'T4A box 196 is deductible only above the scholarship exemption; override if part is exempt.' }),
+    F(67, '25600', 'Additional deductions', c => c.s('T4A', '196') + c.s('T4E', '21') + c.v('T1.ADDD'), { note: 'Includes T4E box 21. T4A box 196 is deductible only above the scholarship exemption; override if part is exempt.' }),
     I(null, null, 'Other additional deductions', { sub: true, k: 'ADDD' }),
     F(68, '25700', 'Add lines 58 to 67', c => sum(...['24400','24900','25000','25100','25200','25300','25395','25400','25500','25600'].map(k => c.v('T1.' + k))), { total: true }),
     F(69, '26000', 'Taxable income (line 57 minus line 68; if negative, enter "0")', c => pos(c.v('T1.L57') - c.v('T1.25700')), { total: true, key: true }),
@@ -1269,7 +1274,7 @@ function buildForms() {
     F(1, null, 'Employment income (lines 10100 and 10400)', c => c.v('T1.10100') + c.v('T1.10400')),
     F(2, null, 'Line 1 × 5.05% (maximum $875)', c => Math.min(C.lift.max, c.v('ON428A.L1') * C.lift.rate)),
     H('Reduction'),
-    F(3, null, 'Your adjusted net income (line 23600)', c => c.v('T1.23600')),
+    F(3, null, 'Your adjusted net income (line 23600 plus line 21300, minus lines 11700 and 12500)', c => adjNI(c)),
     F(4, null, 'Line 3 minus $32,500 (if negative, enter "0")', c => pos(c.v('ON428A.L3') - C.lift.indThr)),
     F(5, null, "Spouse's adjusted net income", c => c.m.hasSpouse ? (+c.m.spouseNetIncome || 0) : 0),
     F(6, null, 'Adjusted family net income minus $65,000 (if negative, enter "0")', c => c.m.hasSpouse ? pos(c.v('ON428A.L3') + c.v('ON428A.L5') - C.lift.famThr) : 0),
@@ -1536,7 +1541,7 @@ function buildForms() {
     F('D22', '61520', 'Ontario: 10% of eligible + 2.9863% of non-eligible', c => c.v('FW.D16') * C.onDtcElig + c.v('FW.D18') * C.onDtcNonElig, { k: 'D22' }),
     H('Line 12100 – Interest and other investment income'),
     F('I1', null, 'Boxes 13, 14, 15, and 30 of all T5 slips', c => c.s('T5', '13') + c.s('T5', '14') + c.s('T5', '15') + c.s('T5', '30'), { k: 'I1' }),
-    F('I2', null, 'T5013 boxes 128, 135, and 146, and T4PS box 37', c => c.s('T5013', '128') + c.s('T5013', '135') + c.s('T5013', '146') + c.s('T4PS', '37'), { k: 'I2' }),
+    F('I2', null, 'T5013 boxes 128, 135, and 146', c => c.s('T5013', '128') + c.s('T5013', '135') + c.s('T5013', '146'), { k: 'I2' }),
     I('I2b', null, 'T3 interest and other investment income', { k: 'I2b' }),
     I('I3', null, 'Amounts credited but not received (reinvestments)', { k: 'I3' }),
     I('I4', null, 'Interest on a tax refund', { k: 'I4' }),
@@ -1580,7 +1585,7 @@ function buildForms() {
     F('U4', '34990', 'Top-up tax credit (line U2 × line U3)', c => c.v('FW.U2') * c.v('FW.U3'), { k: 'U4', total: true, note: 'Keeps a 15% rate on credits above the first bracket ($58,523). Follows the layout of the 2025 Federal Worksheet with the 2026 rate set by law.' }),
   ]};
 
-  const famNI = c => c.v('T1.23600') + (c.m.hasSpouse ? (+c.m.spouseNetIncome || 0) : 0);
+  const famNI = c => adjNI(c) + (c.m.hasSpouse ? (+c.m.spouseNetIncome || 0) : 0);
   const born = c => parseInt(c.m.birthYear, 10) || 9999;
   const ON479 = { id: 'ON479', title: 'ON479 – Ontario Credits', color: 'pink', rows: [
     I(1, null, 'Ontario childcare access and relief from expenses (CARE) tax credit', { req: 'ON479-A' }),
@@ -1602,6 +1607,7 @@ function buildForms() {
     F(12, '47900', 'Total Ontario credits (lines 1, 2, 3, 10, and 11)', c => sum(c.v('ON479.L1'), c.v('ON479.L2'), c.v('ON479.L3'), c.v('ON479.L10'), c.v('ON479.L11')), { total: true, key: true }),
   ]};
 
+  const sr64 = c => born(c) <= 1962 || (c.m.hasSpouse && (!!c.m.spouse64 || !!c.m.spouse70));
   const ONBEN = { id: 'ONBEN', title: 'ON-BEN – 2027 Ontario Trillium Benefit (Estimate)', color: 'pink', rows: [
     H('Amounts from the application'),
     F(1, null, 'Rent paid for a principal residence in Ontario in 2026', c => c.s('RENT', 'amt')),
@@ -1611,12 +1617,12 @@ function buildForms() {
     I(5, null, 'Home energy costs paid on a reserve'),
     H('Ontario energy and property tax credit (OEPTC)'),
     F(6, null, 'Occupancy cost: 20% of line 1, plus lines 2 and 3', c => 0.2 * c.v('ONBEN.L1') + c.v('ONBEN.L2') + c.v('ONBEN.L3')),
-    F(7, null, 'Energy component: line 6 + 20% of line 4 + line 5 (maximum $296)', c => Math.min(C.otb.energyMax, c.v('ONBEN.L6') + 0.2 * c.v('ONBEN.L4') + c.v('ONBEN.L5'))),
+    F(7, null, 'Energy component: line 6 minus line 3, plus 20% of line 4, plus line 5 (maximum $296)', c => Math.min(C.otb.energyMax, pos(c.v('ONBEN.L6') - c.v('ONBEN.L3')) + 0.2 * c.v('ONBEN.L4') + c.v('ONBEN.L5'))),
     F(8, null, 'Property tax component: 10% of line 6 (max $964; 64+ $593) + $75 (64+ $630), not more than line 6', c => {
-      const occ = c.v('ONBEN.L6'); if (occ <= 0) return 0; const sr = born(c) <= 1962;
+      const occ = c.v('ONBEN.L6'); if (occ <= 0) return 0; const sr = sr64(c);
       return Math.min(occ, Math.min(sr ? C.otb.ptCapSr : C.otb.ptCap, 0.1 * occ) + (sr ? C.otb.ptAddSr : C.otb.ptAdd)); }),
     F(9, null, 'Adjusted family net income', famNI),
-    F(10, null, 'Income threshold', c => { const sr = born(c) <= 1962, fam = c.m.hasSpouse || (+c.m.onChildren || 0) > 0;
+    F(10, null, 'Income threshold', c => { const sr = sr64(c), fam = c.m.hasSpouse || (+c.m.onChildren || 0) > 0;
       return sr ? (fam ? C.otb.thrSrFamily : C.otb.thrSrSingle) : (fam ? C.otb.thrFamily : C.otb.thrSingle); }),
     F(11, null, 'Reduction: (line 9 minus line 10) × 2%', c => pos(c.v('ONBEN.L9') - c.v('ONBEN.L10')) * C.otb.reduce),
     F(12, null, 'OEPTC (line 7 plus line 8 minus line 11)', c => pos(c.v('ONBEN.L7') + c.v('ONBEN.L8') - c.v('ONBEN.L11')), { total: true }),
@@ -1669,8 +1675,9 @@ function buildForms() {
     H('Part 5 – Your net income (loss)'),
     F('P1', null, 'Your percentage of the business (100% unless a partnership)', c => (c.m.bizShare === '' || c.m.bizShare == null ? 100 : +c.m.bizShare) / 100, { k: 'P1', fmt: 'pct' }),
     F('P2', null, 'Your share of line 9369', c => c.v('T2125.9369') * c.v('T2125.P1'), { k: 'P2' }),
+    I(null, '9974', 'GST/HST rebate for partners received in the year'),
     I(null, '9943', 'Other amounts deductible from your share of net partnership income'),
-    F('P3', null, 'Net income (loss) after adjustments', c => c.v('T2125.P2') - c.v('T2125.9943'), { k: 'P3' }),
+    F('P3', null, 'Net income (loss) after adjustments', c => c.v('T2125.P2') + c.v('T2125.9974') - c.v('T2125.9943'), { k: 'P3' }),
     H('Part 7 – Business-use-of-home expenses'),
     I('H1', null, 'Heat', { k: 'H1' }), I('H2', null, 'Electricity', { k: 'H2' }), I('H3', null, 'Insurance', { k: 'H3' }),
     I('H4', null, 'Maintenance', { k: 'H4' }), I('H5', null, 'Mortgage interest', { k: 'H5' }), I('H6', null, 'Property taxes', { k: 'H6' }),
@@ -1759,7 +1766,7 @@ function blankState() {
     meta: { clientName: '', taxYear: 2026, birthYear: '', dtc: false, hasSpouse: false,
             spouseNetIncome: 0, spouseWorkingIncome: 0, spouseClaim: false, spouseInfirm: false, spouseDTC: false,
             dependantClaim: false, dependantNetIncome: 0, family: false, cwbEligible: true,
-            onChildren: 0, onImpaired: 0, notes: '', moved: false, moveProv: 'ON', moveDate: '', moveStart: '', moveReason: 'work', moveOld: '', moveNew: '', moveDest: '', rifSpouseDeath: false, spouse70: false, northern: false, studentRes: false, bizName: '', bizIndustry: '', bizType: 'business', bizShare: 100 },
+            onChildren: 0, onImpaired: 0, notes: '', moved: false, moveProv: 'ON', moveDate: '', moveStart: '', moveReason: 'work', moveOld: '', moveNew: '', moveDest: '', rifSpouseDeath: false, spouse70: false, spouse64: false, northern: false, studentRes: false, bizName: '', bizIndustry: '', bizType: 'business', bizShare: 100 },
     slips: {},       // slipId -> [{payer, boxes:{box:value}}]
     values: {},      // fullKey -> number (input rows, and overrides of calculated rows)
     notes: {},       // fullKey -> text
@@ -1822,6 +1829,14 @@ function review(state, res) {
   if (v('T1.13010') > 0) out.push({ level: 'info', key: 'T1.13010', text: 'Scholarship income on line 13010: confirm whether the scholarship exemption applies.' });
   if (v('T1.31400') > 0) out.push({ level: 'info', key: 'T1.31400', text: 'Pension income amount claimed: confirm the income is eligible pension income.' });
   if (v('T1.34990') > 0) out.push({ level: 'info', key: 'FW.U4', text: 'Top-up tax credit applies: confirm against the 2026 Federal Worksheet chart for line 34990.' });
+  // Line 45200 is typed in: estimate it when it looks claimable. 2026: 25% (max $1,534), earnings of $4,478+, less 5% of family income over $33,960
+  const earn = v('T1.10100') + v('T1.10400') + pos(v('T1.13500')) + pos(v('T1.13700')) + pos(v('T1.13900')) + pos(v('T1.14100')) + pos(v('T1.14300'));
+  const rmes = earn >= 4478 ? pos(Math.min(1534, 0.25 * (v('T1.33200') + v('T1.21500'))) - 0.05 * pos(v('ON479.L8') - 33960)) : 0;
+  if (rmes > 0 && v('T1.45200') === 0) out.push({ level: 'warn', key: 'T1.45200', text: `The client may qualify for the refundable medical expense supplement (about ${fmtMoney(rmes)}). Work it out on the Federal Worksheet and enter it on line 45200.` });
+  const ftax = (state.slips.T5 || []).reduce((t, x) => t + (+(x.boxes || {})['16'] || 0), 0) + (state.slips.T4PS || []).reduce((t, x) => t + (+(x.boxes || {})['39'] || 0), 0);
+  if (ftax > 0 && v('T1.40500') === 0) out.push({ level: 'warn', key: 'T1.40500', text: `Slips show ${fmtMoney(ftax)} of foreign tax paid, but line 40500 is empty. Complete Form T2209 (and T2036 for Ontario).` });
+  if (v('S8.SE10') > 0 && v('S8.L24') >= 1) out.push({ level: 'warn', key: 'S8.SE10', text: 'CPP was over-deducted on employment and is also payable on self-employment. Schedule 8 Part 5 may net these; check it by hand.' });
+  if ((v('T1.14099') > 0 && v('T1.14100') === 0) || (v('T1.14299') > 0 && v('T1.14300') === 0)) out.push({ level: 'warn', key: 'T1.14100', text: 'Gross farming or fishing income is entered with no net income. Enter the net amount from Form T2042 or T2121.' });
   if (v('T1.46910') > 0) out.push({ level: 'info', key: 'T1.46910', text: 'Personal support workers tax credit claimed: confirm that box 96 leaves out work done in British Columbia, Newfoundland and Labrador, or the Northwest Territories.' });
   (state.slips.T4 || []).forEach((s, i) => {
     const b = s.boxes || {};
@@ -1847,7 +1862,7 @@ function review(state, res) {
     if (!state.meta.moveDate) out.push({ level: 'info', key: 'T1M.L1', text: 'Moving expenses: add the move details (dates, addresses, reason) in Client details for the T1-M.' });
   }
   if ((state.slips.UNION || []).length && (state.slips.T4 || []).some(s => +((s.boxes || {})['44']) > 0)) out.push({ level: 'warn', key: 'T1.21200', text: 'Union dues are entered on both a T4 (box 44) and a dues receipt. Line 21200 adds them together, so make sure the receipt is not for the same dues.' });
-  if ((state.slips.PTAX || []).length && parseInt(state.meta.birthYear, 10) <= 1962) out.push({ level: 'info', key: 'ONBEN.L2', text: 'Senior homeowner: the Ontario senior homeowners\' property tax grant is also claimed on ON-BEN (up to $500; CRA calculates it).' });
+  if ((state.slips.PTAX || []).length && (parseInt(state.meta.birthYear, 10) <= 1962 || (state.meta.hasSpouse && (state.meta.spouse64 || state.meta.spouse70)))) out.push({ level: 'info', key: 'ONBEN.L2', text: 'Senior homeowner: the Ontario senior homeowners\' property tax grant is also claimed on ON-BEN (up to $500; CRA calculates it).' });
   (state.slips.T4AP || []).forEach((s, i) => {
     const b = s.boxes || {}, parts = ['14','15','16','17','18','19'].reduce((t, k) => t + (+b[k] || 0), 0);
     if (b['20'] !== undefined && b['20'] !== '' && parts > (+b['20'] || 0) + 0.004)
@@ -2283,7 +2298,7 @@ function renderDetails(m) {
   if (M.hasSpouse) sp.append(h('div', { class: 'fgrid', style: 'margin-top:10px' },
     txt('spouseNetIncome', "Spouse's net income (line 23600)", 'Used for the spouse amount, LIFT, and CWB.', 'number'),
     txt('spouseWorkingIncome', "Spouse's working income", 'For Schedule 6 (CWB).', 'number')),
-    h('div', { style: 'margin-top:8px' }, chk('spouse70', 'Spouse turned 70 or older in 2026 (Ontario seniors care at home credit)'), chk('spouseClaim', 'Claim the spouse or common-law partner amount (line 30300 / 58120)'), chk('spouseInfirm', 'Spouse has an impairment (adds the Canada caregiver amount to line 30300)'), chk('spouseDTC', 'Spouse is also eligible for the disability tax credit')));
+    h('div', { style: 'margin-top:8px' }, chk('spouse64', 'Spouse was 64 or older on December 31, 2026 (higher Ontario Trillium Benefit amounts)'), chk('spouse70', 'Spouse turned 70 or older in 2026 (Ontario seniors care at home credit)'), chk('spouseClaim', 'Claim the spouse or common-law partner amount (line 30300 / 58120)'), chk('spouseInfirm', 'Spouse has an impairment (adds the Canada caregiver amount to line 30300)'), chk('spouseDTC', 'Spouse is also eligible for the disability tax credit')));
   m.append(sp);
   const dep = h('div', { class: 'card' }, h('h2', null, 'Dependants'),
     chk('family', 'Has an eligible dependant for the Canada workers benefit (family rates)'),
